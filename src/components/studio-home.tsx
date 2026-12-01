@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Bot, Clapperboard, Film, GitBranch, MessageSquare, Plus, Video } from "lucide-react";
+import { AgentSetup } from "@/components/agent-setup";
+import { ago, api, Dialog, ErrorBanner, message, ToastProvider, TopBar, type User } from "@/components/ui";
 
-type User = { name?: string | null; login?: string | null };
 type Project = {
   id: string;
   title: string;
@@ -12,33 +14,142 @@ type Project = {
   repoOwner: string | null;
   repoName: string | null;
   repoBranch: string | null;
+  repoPath: string | null;
+  openNotes: number;
   updatedAt: string;
 };
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? "Request failed");
-  return data as T;
+export function StudioHome({ user }: { user: User }) {
+  return (
+    <ToastProvider>
+      <Home user={user} />
+    </ToastProvider>
+  );
 }
 
-export function StudioHome({ user }: { user: User }) {
-  const router = useRouter();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [error, setError] = useState("");
+function Home({ user }: { user: User }) {
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [creating, setCreating] = useState(false);
-  const [kind, setKind] = useState<"live" | "upload">("live");
+  const [connecting, setConnecting] = useState(false);
 
   const load = useCallback(async () => {
-    const result = await request<{ projects: Project[] }>("/api/projects");
+    const result = await api<{ projects: Project[] }>("/api/projects");
     setProjects(result.projects);
   }, []);
 
   useEffect(() => {
     void Promise.resolve()
       .then(load)
-      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason) => setLoadError(message(reason)));
   }, [load]);
+
+  return (
+    <>
+      <TopBar user={user}>
+        <button className="btn btn-ghost hide-sm" onClick={() => setConnecting(true)}>
+          <Bot aria-hidden="true" /> Connect agent
+        </button>
+      </TopBar>
+      <main className="page">
+        <div className="page-head">
+          <div>
+            <h1 className="wordmark">Projects</h1>
+            <p>
+              {projects === null
+                ? "Loading…"
+                : projects.length === 1
+                  ? "1 project"
+                  : `${projects.length} projects`}
+            </p>
+          </div>
+          <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Plus aria-hidden="true" /> New project
+          </button>
+        </div>
+
+        {loadError ? (
+          <ErrorBanner>Couldn&apos;t load your projects. {loadError}</ErrorBanner>
+        ) : projects === null ? (
+          <div className="card-grid" aria-busy="true" aria-label="Loading projects">
+            {[0, 1, 2].map((index) => (
+              <div className="skeleton card" key={index} />
+            ))}
+          </div>
+        ) : projects.length ? (
+          <div className="card-grid">
+            {projects.map((project) => (
+              <ProjectCard key={project.id} project={project} />
+            ))}
+          </div>
+        ) : (
+          <div className="empty">
+            <span className="empty-icon" aria-hidden="true">
+              <Clapperboard />
+            </span>
+            <h2 className="wordmark">No projects yet</h2>
+            <p>Link a promo-film repo to review it live, frame by frame. Or start with an MP4.</p>
+            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Plus aria-hidden="true" /> New project
+            </button>
+          </div>
+        )}
+      </main>
+      <Dialog open={creating} onClose={() => setCreating(false)} title="New project">
+        <CreateProject />
+      </Dialog>
+      <Dialog
+        open={connecting}
+        onClose={() => setConnecting(false)}
+        title="Connect an AI agent"
+        description="Your agent can read notes, see the exact frame, and resolve notes with a commit."
+        wide
+      >
+        <AgentSetup />
+      </Dialog>
+    </>
+  );
+}
+
+function ProjectCard({ project }: { project: Project }) {
+  const where =
+    project.repoOwner && project.repoName
+      ? `${project.repoOwner}/${project.repoName}${project.repoPath ? `/${project.repoPath}` : ""}`
+      : "MP4 uploads";
+  return (
+    <Link className="project-card" href={`/projects/${project.id}`}>
+      <div className="card-top">
+        <span className={`pill${project.kind === "live" ? " pill-accent" : ""}`}>
+          {project.kind === "live" ? <Film aria-hidden="true" /> : <Video aria-hidden="true" />}
+          {project.kind === "live" ? "Live film" : "Video"}
+        </span>
+        {project.openNotes ? (
+          <span className="pill pill-warning">
+            <MessageSquare aria-hidden="true" />
+            {project.openNotes} open
+          </span>
+        ) : null}
+      </div>
+      <h2>{project.title}</h2>
+      <span className="mono">{where}</span>
+      <div className="card-meta">
+        {project.repoBranch && project.kind === "live" ? (
+          <span>
+            <GitBranch aria-hidden="true" />
+            {project.repoBranch}
+          </span>
+        ) : null}
+        <span>Updated {ago(project.updatedAt)}</span>
+      </div>
+    </Link>
+  );
+}
+
+function CreateProject() {
+  const router = useRouter();
+  const [kind, setKind] = useState<"live" | "upload">("live");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,7 +157,7 @@ export function StudioHome({ user }: { user: User }) {
     setCreating(true);
     setError("");
     try {
-      const result = await request<{ project: Project }>("/api/projects", {
+      const result = await api<{ project: Project }>("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -60,109 +171,60 @@ export function StudioHome({ user }: { user: User }) {
       });
       router.push(`/projects/${result.project.id}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
+      setError(message(reason));
       setCreating(false);
     }
   }
 
   return (
-    <main className="app-shell">
-      <header className="site-header">
-        <Link className="brand" href="/">
-          <span className="brand-mark">PF</span>
-          <span>Promo Film Studio</span>
-        </Link>
-        <nav>
-          <span>{user.name ?? user.login}</span>
-          <Link href="/settings">Agent keys</Link>
-          <Link href="/signout">Sign out</Link>
-        </nav>
-      </header>
-
-      <div className="home-grid">
-        <section>
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Review rooms</p>
-              <h1>Your projects</h1>
-            </div>
-          </div>
-          {projects.length ? (
-            <div className="project-list">
-              {projects.map((project) => (
-                <Link className="project-card" href={`/projects/${project.id}`} key={project.id}>
-                  <span className={`kind kind-${project.kind}`}>
-                    {project.kind === "live" ? "Live code" : "MP4"}
-                  </span>
-                  <h2>{project.title}</h2>
-                  <p>
-                    {project.repoOwner && project.repoName
-                      ? `${project.repoOwner}/${project.repoName} · ${project.repoBranch}`
-                      : "Plain video upload"}
-                  </p>
-                  <small>Updated {new Date(project.updatedAt).toLocaleDateString()}</small>
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <div className="empty">
-              <div className="empty-icon">▶</div>
-              <h2>No review rooms yet</h2>
-              <p>Link a promo-film repository or start with a plain MP4.</p>
-            </div>
-          )}
-        </section>
-
-        <aside className="create-panel">
-          <div className="eyebrow">New project</div>
-          <h2>Start a review</h2>
-          <div className="segmented">
-            <button className={kind === "live" ? "active" : ""} onClick={() => setKind("live")}>
-              Live film
-            </button>
-            <button className={kind === "upload" ? "active" : ""} onClick={() => setKind("upload")}>
-              MP4
-            </button>
-          </div>
-          <form onSubmit={create}>
-            <label>
-              Project name
-              <input name="title" placeholder="Copilot automations" required />
-            </label>
-            {kind === "live" ? (
-              <>
-                <div className="field-row">
-                  <label>
-                    Owner
-                    <input name="repoOwner" placeholder="github" required />
-                  </label>
-                  <label>
-                    Repository
-                    <input name="repoName" placeholder="promo-film" required />
-                  </label>
-                </div>
-                <label>
-                  Branch
-                  <input name="repoBranch" defaultValue="main" required />
-                </label>
-                <label>
-                  Project folder <small>(optional)</small>
-                  <input name="repoPath" placeholder="videos/launch" />
-                </label>
-              </>
-            ) : (
-              <p className="helper">
-                Create the room now, then upload the milestone MP4 from the review page.
-              </p>
-            )}
-            {error ? <p className="form-error">{error}</p> : null}
-            <button className="primary wide" disabled={creating} type="submit">
-              {creating ? "Creating…" : "Create project"}
-            </button>
-          </form>
-        </aside>
+    <form className="dialog-body" style={{ padding: 0 }} onSubmit={create}>
+      <div className="segmented" role="group" aria-label="Project type">
+        <button type="button" aria-pressed={kind === "live"} onClick={() => setKind("live")}>
+          Live film from GitHub
+        </button>
+        <button type="button" aria-pressed={kind === "upload"} onClick={() => setKind("upload")}>
+          MP4 only
+        </button>
       </div>
-    </main>
+      <label className="field">
+        <span>Project name</span>
+        <input className="input" name="title" placeholder="Copilot automations" required data-autofocus maxLength={120} />
+      </label>
+      {kind === "live" ? (
+        <>
+          <div className="field-row">
+            <label className="field">
+              <span>Owner</span>
+              <input className="input" name="repoOwner" placeholder="github" required autoComplete="off" />
+            </label>
+            <label className="field">
+              <span>Repository</span>
+              <input className="input" name="repoName" placeholder="promo-film" required autoComplete="off" />
+            </label>
+          </div>
+          <div className="field-row">
+            <label className="field">
+              <span>Branch</span>
+              <input className="input" name="repoBranch" defaultValue="main" required autoComplete="off" />
+            </label>
+            <label className="field">
+              <span>
+                Folder <small>optional</small>
+              </span>
+              <input className="input" name="repoPath" placeholder="videos/launch" autoComplete="off" />
+            </label>
+          </div>
+          <p className="hint">The folder must hold the project&apos;s film/edit.mjs.</p>
+        </>
+      ) : (
+        <p className="hint">You&apos;ll upload the MP4 from the review page.</p>
+      )}
+      {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+      <div className="dialog-foot">
+        <button className="btn btn-primary" disabled={creating} type="submit">
+          {creating ? "Creating…" : "Create project"}
+        </button>
+      </div>
+    </form>
   );
 }

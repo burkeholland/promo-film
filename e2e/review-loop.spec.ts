@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash } from "node:crypto";
@@ -11,14 +12,30 @@ async function signIn(browser: Browser, login: string) {
   // A cold dev compile can reload /login mid-click, so retry the whole sign-in.
   await expect(async () => {
     await page.goto("/login", { waitUntil: "networkidle" });
+    // An earlier attempt may have signed in while "/" was still compiling.
+    if (new URL(page.url()).pathname === "/") return;
     await page.getByLabel("Local test account").fill(login);
     await page.getByRole("button", { name: "Sign in locally" }).click();
-    await expect(page).toHaveURL("/", { timeout: 10_000 });
-  }).toPass({ timeout: 60_000 });
+    await expect(page).toHaveURL("/", { timeout: 20_000 });
+  }).toPass({ timeout: 90_000 });
   return { context, page };
 }
 
+/** Fails on any serious or critical WCAG A/AA problem on the page as it is now. */
+async function expectAccessible(page: Page, label: string) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .exclude("iframe")
+    .analyze();
+  const serious = violations.filter((item) => item.impact === "serious" || item.impact === "critical");
+  expect(serious.map((item) => `${label}: ${item.id} ${item.nodes.map((node) => node.target).join(", ")}`)).toEqual([]);
+}
+
 async function createLiveProject(page: Page) {
+  await expectAccessible(page, "home");
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
+  await expectAccessible(page, "new project dialog");
   await page.getByLabel("Project name").fill("MCP launch film");
   await page.getByLabel("Owner").fill("github");
   await page.getByLabel("Repository").fill("promo-film");
@@ -78,6 +95,15 @@ test("two users review a live film and an MCP agent resolves the note", async ({
 }) => {
   const owner = await signIn(browser, "burke");
   const reviewer = await signIn(browser, "katie");
+  // The account menu follows the menu keyboard pattern.
+  await owner.page.getByRole("button", { name: "Account: burke" }).click();
+  await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
+  await owner.page.keyboard.press("ArrowDown");
+  await expect(owner.page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
+  await owner.page.keyboard.press("ArrowDown");
+  await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
+  await owner.page.keyboard.press("Escape");
+  await expect(owner.page.getByRole("button", { name: "Account: burke" })).toBeFocused();
   // The film loads a binary image from the commit and the take's recording through the preview.
   const previewFiles = new Map<string, { status: number; body: Promise<Buffer> }>();
   owner.page.on("response", (response) => {
@@ -88,9 +114,13 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   });
   const projectId = await createLiveProject(owner.page);
 
-  await owner.context.request.post(`/api/projects/${projectId}/members`, {
-    data: { login: "katie", role: "reviewer" },
-  });
+  // The owner invites the reviewer from the People panel.
+  await owner.page.getByRole("tab", { name: /People/ }).click();
+  await owner.page.getByLabel("GitHub login").fill("katie");
+  await owner.page.getByRole("button", { name: "Add" }).click();
+  await expect(owner.page.getByText("Added katie as a reviewer")).toBeVisible();
+  await expect(owner.page.getByText("@katie")).toBeVisible();
+  await owner.page.getByRole("tab", { name: /Notes/ }).click();
   await reviewer.page.goto(`/projects/${projectId}`);
 
   const preview = owner.page.locator('iframe[title="MCP launch film live preview"]');
@@ -151,6 +181,8 @@ test("two users review a live film and an MCP agent resolves the note", async ({
     timeout: 20_000,
   });
 
+  await expectAccessible(owner.page, "workspace");
+  await owner.page.getByRole("button", { name: "Caption", exact: true }).click();
   await owner.page.getByLabel("Replacement caption").fill("Fix the exact frame.");
   await owner.page.getByRole("button", { name: "Save edit" }).click();
   await expect(reviewer.page.getByText("Fix the exact frame.").first()).toBeVisible({
@@ -162,10 +194,16 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   expect(pinned).toMatchObject({ frame: 75, scene: "demo" });
   expect(pinned.cutTime).toBeCloseTo(2.5, 2);
   expect(pinned.sceneTime).toBeCloseTo(2.5, 2);
-  const tokenResponse = await owner.context.request.post("/api/tokens", {
-    data: { name: "Review fixer", scope: "full", projectIds: [projectId], expiresInDays: 1 },
-  });
-  const token = (await tokenResponse.json()).token.token as string;
+  // The owner connects an agent from the workspace and copies its MCP config.
+  await owner.page.getByRole("button", { name: "Connect agent" }).click();
+  const connect = owner.page.getByRole("dialog", { name: "Connect an AI agent" });
+  await expect(connect).toBeVisible();
+  await expectAccessible(owner.page, "connect agent dialog");
+  await connect.getByRole("button", { name: "Create key" }).click();
+  const config = JSON.parse(await connect.getByLabel("MCP config", { exact: true }).innerText());
+  const server = config.mcpServers["promo-studio"];
+  expect(server.url).toBe("http://localhost:3100/api/mcp");
+  const token = (server.headers.Authorization as string).replace(/^Bearer /, "");
   // An agent finds the project and the note on its own through a real MCP SDK client.
   const agent = await connectMcp(token);
   const projects = (await agent.callTool({ name: "list_projects", arguments: {} })).structuredContent as {
@@ -177,6 +215,10 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   ).structuredContent as { notes: Array<{ id: string; body: string; frame: number; revisionId: string }> };
   const note = discovered.notes.find((item) => item.body === "The title should land sooner.")!;
   expect(note).toMatchObject({ id: pinned.id, frame: 75 });
+  // The dialog notices the agent's first call on its own.
+  await expect(connect.getByText("Your agent is connected.")).toBeVisible({ timeout: 15_000 });
+  await owner.page.keyboard.press("Escape");
+  await expect(connect).toBeHidden();
   const toolListResponse = await fetch("http://localhost:3100/api/mcp", {
     method: "POST",
     headers: {
@@ -254,6 +296,7 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   expect(cookieLeak).toBe("");
 
   await owner.page.reload();
+  await owner.page.getByRole("tab", { name: /Cuts/ }).click();
   await owner.page.getByTestId("play-milestone").click();
   const video = owner.page.getByTestId("milestone-video");
   await expect(video).toBeVisible();

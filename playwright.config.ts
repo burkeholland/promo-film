@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 const port = Number(process.env.E2E_PORT ?? 3100);
 const baseURL = `http://localhost:${port}`;
@@ -9,6 +11,9 @@ const edgePath =
 
 export default defineConfig({
   testDir: "./e2e",
+  // Traces are written while the page runs. Inside the project, the dev server's file watcher
+  // sees each write and reloads the page, which writes more trace: keep them outside.
+  outputDir: path.join(tmpdir(), "promo-studio-e2e"),
   timeout: 120_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,

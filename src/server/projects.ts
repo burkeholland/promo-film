@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, ne, or } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { appendEvent } from "@/server/events";
 import { id } from "@/server/ids";
@@ -8,6 +8,7 @@ import {
   getRepository,
   type GitHubRevision,
 } from "@/server/github";
+import { readPreviewSource } from "@/server/repo-files";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -22,7 +23,7 @@ export interface ProjectInput {
 
 export async function visibleProjects(actor: Actor) {
   const db = await getDb();
-  return db
+  const projects = await db
     .selectDistinct({
       id: schema.projects.id,
       title: schema.projects.title,
@@ -30,6 +31,7 @@ export async function visibleProjects(actor: Actor) {
       repoOwner: schema.projects.repoOwner,
       repoName: schema.projects.repoName,
       repoBranch: schema.projects.repoBranch,
+      repoPath: schema.projects.repoPath,
       activeRevisionId: schema.projects.activeRevisionId,
       updatedAt: schema.projects.updatedAt,
     })
@@ -46,6 +48,19 @@ export async function visibleProjects(actor: Actor) {
       ),
     )
     .orderBy(desc(schema.projects.updatedAt));
+  if (!projects.length) return [];
+  const open = await db
+    .select({ projectId: schema.notes.projectId, open: count() })
+    .from(schema.notes)
+    .where(
+      and(
+        inArray(schema.notes.projectId, projects.map((project) => project.id)),
+        ne(schema.notes.status, "resolved"),
+      ),
+    )
+    .groupBy(schema.notes.projectId);
+  const openBy = new Map(open.map((row) => [row.projectId, Number(row.open)]));
+  return projects.map((project) => ({ ...project, openNotes: openBy.get(project.id) ?? 0 }));
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -153,6 +168,22 @@ export async function createProject(actor: Actor, input: ProjectInput) {
       });
     }
     revisionInput = await branchRevision(actor, repoOwner, repoName, branch);
+    // A live project plays film/edit.mjs from its folder, so a folder without one is refused up front.
+    try {
+      await readPreviewSource(
+        { id: projectId, ownerId: actor.id, repoOwner, repoName, repoPath },
+        revisionInput.sha,
+        "film/edit.mjs",
+      );
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) {
+        throw new HttpError(
+          400,
+          `No film/edit.mjs in ${repoPath ? `the ${repoPath} folder` : "the top folder"} of ${repoOwner}/${repoName}@${branch}. Pick the folder that holds the promo-film project.`,
+        );
+      }
+      throw error;
+    }
   } else {
     revisionInput = {
       sha: "0".repeat(40),
@@ -259,6 +290,22 @@ export async function refreshProjectRevision(
     payload: { revisionId: stored.id, sha: stored.sha },
   });
   return { project: updated, revision: stored, changed: true };
+}
+
+export async function listProjectMembers(projectId: string) {
+  const db = await getDb();
+  return db
+    .select({
+      id: schema.users.id,
+      login: schema.users.login,
+      name: schema.users.name,
+      image: schema.users.image,
+      role: schema.projectMembers.role,
+    })
+    .from(schema.projectMembers)
+    .innerJoin(schema.users, eq(schema.users.id, schema.projectMembers.userId))
+    .where(eq(schema.projectMembers.projectId, projectId))
+    .orderBy(schema.users.login);
 }
 
 export async function addProjectMember(

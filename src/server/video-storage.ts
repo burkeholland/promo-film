@@ -114,7 +114,11 @@ interface ManagedIdentityToken {
   expires_in?: string | number;
 }
 
-export function createAzureVideoStorage(containerUrl: string): VideoStorage {
+export function createAzureVideoStorage(
+  containerUrl: string,
+  options: { headerTimeoutMs?: number } = {},
+): VideoStorage {
+  const headerTimeoutMs = options.headerTimeoutMs ?? 60_000;
   let base: URL;
   try {
     base = new URL(containerUrl);
@@ -197,20 +201,29 @@ export function createAzureVideoStorage(containerUrl: string): VideoStorage {
     extra?: Record<string, string>,
   ) {
     parseKey(key);
+    const authorization = `Bearer ${await managedIdentityToken().catch(() => {
+      throw new VideoStorageError();
+    })}`;
+    // The timer covers only the wait for response headers. It is cleared before the body is read,
+    // so a long recording can stream for as long as the viewer keeps watching.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), headerTimeoutMs);
     try {
       return await fetch(blobUrl(key, query), {
         method,
         headers: {
-          Authorization: `Bearer ${await managedIdentityToken()}`,
+          Authorization: authorization,
           "x-ms-date": new Date().toUTCString(),
           "x-ms-version": "2023-11-03",
           ...(extra ?? {}),
         },
         body,
-        signal: AbortSignal.timeout(60_000),
+        signal: controller.signal,
       });
     } catch {
       throw new VideoStorageError();
+    } finally {
+      clearTimeout(timer);
     }
   }
 

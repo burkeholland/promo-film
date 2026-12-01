@@ -148,7 +148,10 @@ async function sendSource(
 function bridgeScript(channel: string) {
   const parentOrigin = JSON.stringify(env().PROMO_STUDIO_URL);
   const channelJson = JSON.stringify(channel);
-  return `<script>
+  // Studio owns notes and exports, so the player's own Notes and Export controls are hidden and
+  // its N key opens Studio's note box instead.
+  return `<style>#notesBtn,#exportBtn,#exportMenu,#drawer{display:none!important}</style>
+<script>
 (() => {
   const parentOrigin = ${parentOrigin};
   const channel = ${channelJson};
@@ -175,6 +178,15 @@ function bridgeScript(channel: string) {
       send("state", { state });
     }
   }, 250).unref?.();
+  addEventListener("keydown", (event) => {
+    const target = event.target;
+    const typing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+    if (typing || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "n") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    window.__preview?.play(false);
+    send("note", { state: window.__preview?.state() });
+  }, true);
   addEventListener("load", () => setTimeout(() => { report(); send("ready"); }, 0));
 })();
 </script>`;

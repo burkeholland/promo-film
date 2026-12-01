@@ -8,11 +8,50 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import {
+  ArrowLeft,
+  Bot,
+  CircleCheck,
+  Clapperboard,
+  FilmIcon,
+  Loader,
+  MessageSquare,
+  Play,
+  RefreshCw,
+  TriangleAlert,
+  Upload,
+  UserPlus,
+} from "lucide-react";
+import { AgentSetup } from "@/components/agent-setup";
+import {
+  AccountMenu,
+  ago,
+  api,
+  Avatar,
+  Dialog,
+  message,
+  timecode,
+  ToastProvider,
+  useToast,
+  type User,
+} from "@/components/ui";
 
-type User = { id?: string; name?: string | null; login?: string | null };
-type Revision = { id: string; sha: string; branch: string; message: string | null; createdAt: string };
-type Cut = { id: string; revisionId: string | null; name: string; mime: string; size: number };
+type Revision = {
+  id: string;
+  sha: string;
+  branch: string;
+  message: string | null;
+  createdAt: string;
+};
+type Cut = {
+  id: string;
+  revisionId: string | null;
+  name: string;
+  mime: string;
+  size: number;
+};
 type Project = {
   id: string;
   title: string;
@@ -20,6 +59,7 @@ type Project = {
   repoOwner: string | null;
   repoName: string | null;
   repoBranch: string | null;
+  repoPath: string | null;
   activeRevisionId: string;
   revisions: Revision[];
   cuts: Cut[];
@@ -45,6 +85,7 @@ type Note = {
   claimedBy: string | null;
   resolution: string | null;
   resolvedCommit: string | null;
+  createdAt: string;
   revision: { id: string; sha: string };
   author: { login: string; name: string | null };
 };
@@ -52,44 +93,82 @@ type Presence = {
   userId: string;
   login: string;
   name: string | null;
+  image: string | null;
   sessionId: string;
   cutTime: number;
+  seenAt: string;
 };
 type CaptionEdit = {
   id: string;
   before: string;
   after: string;
+  cutTime: number;
   frame: number;
+  scene: string;
+  createdAt: string;
   author: { login: string; name: string | null };
 };
+type Member = {
+  id: string;
+  login: string;
+  name: string | null;
+  image: string | null;
+  role: string;
+};
+type Tab = "notes" | "cuts" | "people";
 
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error ?? "Request failed");
-  return data as T;
+const FPS = 30;
+
+/** The player's own error text can include capability URLs; reviewers only need the reason. */
+function readableError(text: string): string {
+  return text
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\/v\/[^\s/]+\/\S*/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,:])/g, "$1")
+    .trim();
 }
 
-function timecode(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${(seconds % 60).toFixed(2).padStart(5, "0")}`;
+function where(project: Project) {
+  if (!project.repoOwner || !project.repoName) return "MP4 uploads";
+  return `${project.repoOwner}/${project.repoName} · ${project.repoBranch}${project.repoPath ? `/${project.repoPath}` : ""}`;
 }
 
-export function ProjectWorkspace({
-  projectId,
-  user,
-}: {
-  projectId: string;
-  user: User;
-}) {
+const megabytes = (size: number) =>
+  size < 1024 * 1024
+    ? `${Math.max(1, Math.round(size / 1024))} KB`
+    : `${(size / 1024 / 1024).toFixed(1)} MB`;
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+export function ProjectWorkspace(props: { projectId: string; user: User }) {
+  return (
+    <ToastProvider>
+      <Workspace {...props} />
+    </ToastProvider>
+  );
+}
+
+function Workspace({ projectId, user }: { projectId: string; user: User }) {
+  const toast = useToast();
   const iframe = useRef<HTMLIFrameElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const sessionId = useMemo(() => crypto.randomUUID(), []);
   const channel = useMemo(() => crypto.randomUUID().replaceAll("-", ""), []);
   const [project, setProject] = useState<Project | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [revisionId, setRevisionId] = useState("");
-  const [preview, setPreview] = useState<{ revisionId: string; url: string } | null>(null);
-  // Bumped to ask for a fresh preview capability: before the current one expires, and whenever the
-  // iframe mounts again after showing a milestone cut.
+  const [preview, setPreview] = useState<{
+    revisionId: string;
+    url: string;
+  } | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  // Bumped to ask for a fresh preview capability: before the current one expires, on Retry, and
+  // whenever the iframe mounts again after showing a milestone cut.
   const [previewEpoch, setPreviewEpoch] = useState(0);
   const resumeAt = useRef<{ time: number; playing: boolean } | null>(null);
   const [state, setState] = useState<PreviewState>({
@@ -102,25 +181,46 @@ export function ProjectWorkspace({
     loading: true,
     error: "",
   });
-  const [notes, setNotes] = useState<Note[]>([]);
+  const [notes, setNotes] = useState<Note[] | null>(null);
   const [presence, setPresence] = useState<Presence[]>([]);
   const [captions, setCaptions] = useState<CaptionEdit[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [mode, setMode] = useState<"note" | "caption">("note");
   const [noteBody, setNoteBody] = useState("");
   const [captionBefore, setCaptionBefore] = useState("");
   const [captionAfter, setCaptionAfter] = useState("");
+  const [tab, setTab] = useState<Tab>("notes");
+  const [filter, setFilter] = useState<"all" | "open">("all");
+  const [activeNote, setActiveNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [addingMember, setAddingMember] = useState(false);
+  const [upload, setUpload] = useState<{
+    name: string;
+    progress: number;
+  } | null>(null);
+  const [cutId, setCutId] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const followLatest = useRef(true);
   const stateRef = useRef(state);
   const shownRevision = useRef("");
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [addingMember, setAddingMember] = useState(false);
-  const [showCut, setShowCut] = useState(false);
 
-  const currentRevision = project?.revisions.find((revision) => revision.id === revisionId);
-  const currentCut = project?.cuts.find((cut) => cut.revisionId === revisionId) ?? project?.cuts[0];
+  const currentRevision = project?.revisions.find(
+    (revision) => revision.id === revisionId,
+  );
+  const shownCut = cutId
+    ? project?.cuts.find((cut) => cut.id === cutId)
+    : undefined;
+  const uploadCut =
+    project?.kind === "upload"
+      ? (project.cuts.find((cut) => cut.revisionId === revisionId) ??
+        project.cuts[0])
+      : undefined;
+  const playingCut = shownCut ?? uploadCut;
+  const live = project?.kind === "live" && !shownCut;
   const previewUrl = preview?.revisionId === revisionId ? preview.url : "";
 
   const loadProject = useCallback(async () => {
@@ -135,24 +235,35 @@ export function ProjectWorkspace({
     const [noteData, presenceData, captionData] = await Promise.all([
       api<{ notes: Note[] }>(`/api/projects/${projectId}/notes`),
       api<{ presence: Presence[] }>(`/api/projects/${projectId}/presence`),
-      api<{ edits: { edit: CaptionEdit }[] }>(`/api/projects/${projectId}/captions`),
+      api<{ edits: { edit: CaptionEdit; author: CaptionEdit["author"] }[] }>(
+        `/api/projects/${projectId}/captions`,
+      ),
     ]);
     setNotes(noteData.notes);
     setPresence(presenceData.presence);
-    setCaptions(captionData.edits.map(({ edit }) => edit));
+    setCaptions(
+      captionData.edits.map(({ edit, author }) => ({ ...edit, author })),
+    );
+  }, [projectId]);
+
+  const loadMembers = useCallback(async () => {
+    const data = await api<{ members: Member[] }>(
+      `/api/projects/${projectId}/members`,
+    );
+    setMembers(data.members);
   }, [projectId]);
 
   useEffect(() => {
     let active = true;
     void Promise.resolve()
-      .then(() => Promise.all([loadProject(), loadReview()]))
+      .then(() => Promise.all([loadProject(), loadReview(), loadMembers()]))
       .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        if (active) setLoadError(message(reason));
       });
     return () => {
       active = false;
     };
-  }, [loadProject, loadReview]);
+  }, [loadProject, loadReview, loadMembers]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -167,24 +278,41 @@ export function ProjectWorkspace({
     }
     let active = true;
     let renew: ReturnType<typeof setTimeout> | undefined;
-    void api<{ previewUrl: string; expiresAt: string }>(`/api/projects/${projectId}/preview`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revisionId }),
-    })
+    void api<{ previewUrl: string; expiresAt: string }>(
+      `/api/projects/${projectId}/preview`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revisionId }),
+      },
+    )
       .then((result) => {
         if (!active) return;
+        setPreviewError("");
         // A new capability reloads the frame: carry the playhead over on the same revision.
-        if (shownRevision.current === revisionId && stateRef.current.total > 0 && !resumeAt.current) {
-          resumeAt.current = { time: stateRef.current.time, playing: stateRef.current.playing };
+        if (
+          shownRevision.current === revisionId &&
+          stateRef.current.total > 0 &&
+          !resumeAt.current
+        ) {
+          resumeAt.current = {
+            time: stateRef.current.time,
+            playing: stateRef.current.playing,
+          };
         }
         shownRevision.current = revisionId;
-        setPreview({ revisionId, url: `${result.previewUrl}?channel=${channel}` });
+        setPreview({
+          revisionId,
+          url: `${result.previewUrl}?channel=${channel}`,
+        });
         const wait = Date.parse(result.expiresAt) - Date.now() - 60_000;
-        renew = setTimeout(() => setPreviewEpoch((value) => value + 1), Math.max(5_000, wait));
+        renew = setTimeout(
+          () => setPreviewEpoch((value) => value + 1),
+          Math.max(5_000, wait),
+        );
       })
       .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        if (active) setPreviewError(message(reason));
       });
     return () => {
       active = false;
@@ -192,25 +320,49 @@ export function ProjectWorkspace({
     };
   }, [channel, project?.kind, projectId, revisionId, previewEpoch]);
 
+  const focusComposer = useCallback(() => {
+    setMode("note");
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, []);
+
   useEffect(() => {
-    function message(event: MessageEvent) {
-      if (!event.data || event.data.channel !== channel || event.data.source !== "promo-film-preview") {
+    function onMessage(event: MessageEvent) {
+      if (
+        !event.data ||
+        event.data.channel !== channel ||
+        event.data.source !== "promo-film-preview"
+      ) {
         return;
       }
-      if (!iframe.current || event.source !== iframe.current.contentWindow) return;
-      if (event.data.type === "state" && event.data.state) setState(event.data.state);
-      if (event.data.type === "ready" && resumeAt.current && iframe.current.src) {
+      if (!iframe.current || event.source !== iframe.current.contentWindow)
+        return;
+      if (
+        (event.data.type === "state" || event.data.type === "note") &&
+        event.data.state
+      ) {
+        setState(event.data.state);
+      }
+      if (event.data.type === "note") focusComposer();
+      if (
+        event.data.type === "ready" &&
+        resumeAt.current &&
+        iframe.current.src
+      ) {
         const resume = resumeAt.current;
         resumeAt.current = null;
         const origin = new URL(iframe.current.src).origin;
         const target = iframe.current.contentWindow;
-        target?.postMessage({ channel, type: "studio:seek", time: resume.time }, origin);
-        if (resume.playing) target?.postMessage({ channel, type: "studio:play" }, origin);
+        target?.postMessage(
+          { channel, type: "studio:seek", time: resume.time },
+          origin,
+        );
+        if (resume.playing)
+          target?.postMessage({ channel, type: "studio:play" }, origin);
       }
     }
-    window.addEventListener("message", message);
-    return () => window.removeEventListener("message", message);
-  }, [channel]);
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [channel, focusComposer]);
 
   useEffect(() => {
     if (!revisionId) return;
@@ -222,7 +374,11 @@ export function ProjectWorkspace({
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ sessionId, revisionId, cutTime: stateRef.current.time }),
+            body: JSON.stringify({
+              sessionId,
+              revisionId,
+              cutTime: stateRef.current.time,
+            }),
           },
         );
         if (!stopped) setPresence(data.presence);
@@ -238,83 +394,151 @@ export function ProjectWorkspace({
     };
   }, [projectId, revisionId, sessionId]);
 
-  const sendPreview = (type: string, detail: Record<string, unknown> = {}) => {
-    if (!previewUrl || !iframe.current?.contentWindow) return;
-    const origin = new URL(previewUrl).origin;
-    iframe.current.contentWindow.postMessage({ channel, type, ...detail }, origin);
-  };
+  const sendPreview = useCallback(
+    (type: string, detail: Record<string, unknown> = {}) => {
+      if (!previewUrl || !iframe.current?.contentWindow) return;
+      const origin = new URL(previewUrl).origin;
+      iframe.current.contentWindow.postMessage(
+        { channel, type, ...detail },
+        origin,
+      );
+    },
+    [channel, previewUrl],
+  );
 
-  async function addNote(event: FormEvent) {
-    event.preventDefault();
-    if (!revisionId || !noteBody.trim()) return;
+  const seek = useCallback(
+    (time: number) => {
+      const video = document.querySelector<HTMLVideoElement>(
+        '[data-testid="milestone-video"]',
+      );
+      if (video) {
+        video.currentTime = time;
+        video.pause();
+        return;
+      }
+      sendPreview("studio:pause");
+      sendPreview("studio:seek", { time });
+    },
+    [sendPreview],
+  );
+
+  // Space plays, arrows step a frame (Shift: a second), N writes a note. Typing is never captured.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (
+        isTyping(event.target) ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      )
+        return;
+      if (document.querySelector("dialog[open]")) return;
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          'button, a, [role="tab"]',
+        ) &&
+        event.key === " "
+      )
+        return;
+      const now = stateRef.current;
+      if (event.key === " ") {
+        event.preventDefault();
+        sendPreview(now.playing ? "studio:pause" : "studio:play");
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        if ((event.target as HTMLElement | null)?.closest('[role="tablist"]'))
+          return;
+        event.preventDefault();
+        const step =
+          (event.shiftKey ? 1 : 1 / FPS) * (event.key === "ArrowLeft" ? -1 : 1);
+        seek(Math.max(0, Math.min(now.total || Infinity, now.time + step)));
+      } else if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        sendPreview("studio:pause");
+        focusComposer();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusComposer, seek, sendPreview]);
+
+  const pin = () => ({
+    revisionId,
+    cutTime: state.time,
+    frame: state.frame,
+    scene: state.scene || "camera",
+    sceneTime: state.sceneTime,
+  });
+
+  async function addNote(event?: FormEvent) {
+    event?.preventDefault();
+    if (!revisionId || !noteBody.trim() || saving) return;
     setSaving(true);
-    setError("");
     try {
       sendPreview("studio:pause");
       await api(`/api/projects/${projectId}/notes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          revisionId,
-          body: noteBody,
-          cutTime: state.time,
-          frame: state.frame,
-          scene: state.scene || "camera",
-          sceneTime: state.sceneTime,
-        }),
+        body: JSON.stringify({ ...pin(), body: noteBody }),
       });
       setNoteBody("");
       await loadReview();
+      setTab("notes");
+      toast(`Note pinned at frame ${state.frame}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast(message(reason), "error");
     } finally {
       setSaving(false);
     }
   }
 
-  async function addCaption(event: FormEvent) {
-    event.preventDefault();
-    if (!revisionId || !captionAfter.trim()) return;
+  async function addCaption(event?: FormEvent) {
+    event?.preventDefault();
+    if (!revisionId || !captionAfter.trim() || saving) return;
     setSaving(true);
-    setError("");
     try {
       await api(`/api/projects/${projectId}/captions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          revisionId,
+          ...pin(),
           before: captionBefore,
           after: captionAfter,
-          cutTime: state.time,
-          frame: state.frame,
-          scene: state.scene || "camera",
-          sceneTime: state.sceneTime,
         }),
       });
       setCaptionBefore(captionAfter);
       setCaptionAfter("");
       await loadReview();
+      setTab("notes");
+      toast("Caption edit saved");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast(message(reason), "error");
     } finally {
       setSaving(false);
     }
   }
 
+  const submitOnShortcut = (event: ReactKeyboardEvent, submit: () => void) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      submit();
+    }
+  };
+
   async function refresh() {
-    setSaving(true);
-    setError("");
+    setRefreshing(true);
     try {
-      const data = await api<{ revision: Revision }>(`/api/projects/${projectId}/revisions`, {
-        method: "POST",
-      });
+      const data = await api<{ revision: Revision }>(
+        `/api/projects/${projectId}/revisions`,
+        { method: "POST" },
+      );
       followLatest.current = true;
       await loadProject();
       setRevisionId(data.revision.id);
+      toast(`Showing ${data.revision.sha.slice(0, 7)}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast(message(reason), "error");
     } finally {
-      setSaving(false);
+      setRefreshing(false);
     }
   }
 
@@ -323,89 +547,233 @@ export function ProjectWorkspace({
     // React clears currentTarget once the handler yields, so keep the element before any await.
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
+    const login = String(form.get("login") ?? "").trim();
     setAddingMember(true);
-    setError("");
     try {
       await api(`/api/projects/${projectId}/members`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ login: form.get("login"), role: "reviewer" }),
+        body: JSON.stringify({ login, role: "reviewer" }),
       });
       formElement.reset();
+      await loadMembers();
+      toast(`Added ${login} as a reviewer`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast(message(reason), "error");
     } finally {
       setAddingMember(false);
     }
   }
 
+  async function uploadFile(file: File) {
+    if (!revisionId) return;
+    setUpload({ name: file.name, progress: 0 });
+    try {
+      const start = await api<{
+        uploadId: string;
+        chunkCount: number;
+        chunkSize: number;
+      }>(`/api/projects/${projectId}/cuts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          revisionId,
+          name: file.name,
+          mime: file.type || "video/mp4",
+          size: file.size,
+        }),
+      });
+      for (let part = 0; part < start.chunkCount; part++) {
+        const bytes = file.slice(
+          part * start.chunkSize,
+          (part + 1) * start.chunkSize,
+        );
+        const response = await fetch(
+          `/api/projects/${projectId}/cuts/${start.uploadId}/parts/${part}`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: bytes,
+          },
+        );
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error ?? "Upload failed");
+        }
+        setUpload({ name: file.name, progress: (part + 1) / start.chunkCount });
+      }
+      await api(`/api/projects/${projectId}/cuts/${start.uploadId}/complete`, {
+        method: "POST",
+      });
+      await loadProject();
+      toast(`Uploaded ${file.name}`);
+    } catch (reason) {
+      toast(message(reason), "error");
+    } finally {
+      setUpload(null);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  const people = useMemo(() => {
+    const byUser = new Map<string, Presence>();
+    for (const person of presence) {
+      const seen = byUser.get(person.userId);
+      if (!seen || Date.parse(person.seenAt) > Date.parse(seen.seenAt))
+        byUser.set(person.userId, person);
+    }
+    return [...byUser.values()];
+  }, [presence]);
+
+  const openCount =
+    notes?.filter((note) => note.status !== "resolved").length ?? 0;
+  const items = useMemo(() => {
+    const list: (
+      { kind: "note"; note: Note } | { kind: "caption"; edit: CaptionEdit }
+    )[] = [];
+    for (const note of notes ?? []) {
+      if (filter === "open" && note.status === "resolved") continue;
+      list.push({ kind: "note", note });
+    }
+    if (filter === "all")
+      for (const edit of captions) list.push({ kind: "caption", edit });
+    const time = (item: (typeof list)[number]) =>
+      item.kind === "note" ? item.note.cutTime : item.edit.cutTime;
+    return list.sort((a, b) => time(a) - time(b));
+  }, [captions, filter, notes]);
+
   if (!project) {
     return (
-      <main className="app-shell">
-        <header className="site-header">
-          <Link className="brand" href="/">
-            <span className="brand-mark">PF</span>
-            Promo Film Studio
+      <main className="ws">
+        <header className="ws-bar">
+          <Link className="icon-btn" href="/" aria-label="All projects">
+            <ArrowLeft />
           </Link>
+          <div className="ws-title">
+            {loadError ? null : (
+              <div className="skeleton" style={{ width: 220, height: 18 }} />
+            )}
+          </div>
+          <AccountMenu user={user} />
         </header>
-        <div className="loading-card">{error || "Opening review room…"}</div>
+        {loadError ? (
+          <div className="page narrow">
+            <div className="empty">
+              <span className="empty-icon" aria-hidden="true">
+                <TriangleAlert />
+              </span>
+              <h1 className="wordmark" style={{ fontSize: 20 }}>
+                Couldn&apos;t open this project
+              </h1>
+              <p>{loadError}</p>
+              <Link className="btn btn-outline" href="/">
+                Back to projects
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div
+            className="ws-main"
+            aria-busy="true"
+            aria-label="Loading project"
+          >
+            <div className="stage-col">
+              <div className="stage skeleton" />
+              <div className="skeleton" style={{ height: 112 }} />
+            </div>
+            <aside className="side" />
+          </div>
+        )}
       </main>
     );
   }
 
+  const stageError = live
+    ? previewError || (state.error ? readableError(state.error) : "")
+    : "";
+
   return (
-    <main className="workspace">
-      <header className="workspace-header">
-        <div className="workspace-title">
-          <Link className="back" href="/" aria-label="All projects">
-            ←
-          </Link>
-          <div>
-            <h1>{project.title}</h1>
-            <p>
-              {project.repoOwner
-                ? `${project.repoOwner}/${project.repoName}`
-                : "Plain video project"}
-            </p>
-          </div>
+    <main className="ws">
+      <header className="ws-bar">
+        <Link className="icon-btn" href="/" aria-label="All projects">
+          <ArrowLeft />
+        </Link>
+        <div className="ws-title">
+          <h1 className="wordmark">{project.title}</h1>
+          <span className="mono hide-sm">{where(project)}</span>
         </div>
-        <div className="workspace-actions">
-          <div className="presence-stack" title={`${presence.length} people here`}>
-            {presence.map((person) => (
-              <span key={`${person.userId}-${person.sessionId}`} title={person.name ?? person.login}>
-                {(person.name ?? person.login).slice(0, 1).toUpperCase()}
-              </span>
-            ))}
-          </div>
-          <select
-            aria-label="Revision"
-            value={revisionId}
-            onChange={(event) => {
-              followLatest.current = event.target.value === project.activeRevisionId;
-              setRevisionId(event.target.value);
-            }}
+        <div className="ws-actions">
+          <div
+            className="presence-stack"
+            role="group"
+            aria-label={`${people.length} here now`}
           >
-            {project.revisions.map((revision) => (
-              <option key={revision.id} value={revision.id}>
-                {revision.sha.slice(0, 7)} · {revision.message || revision.branch}
-              </option>
+            {people.slice(0, 4).map((person) => (
+              <Avatar
+                key={person.userId}
+                login={person.login}
+                name={person.name}
+                image={person.image}
+                title={person.login}
+              />
             ))}
-          </select>
-          {project.kind === "live" && !showCut ? (
-            <button className="secondary" disabled={saving} onClick={refresh}>
-              Refresh from GitHub
+            {people.length > 4 ? (
+              <span className="avatar" style={{ background: "var(--ink-3)" }}>
+                +{people.length - 4}
+              </span>
+            ) : null}
+          </div>
+          {project.kind === "live" || project.revisions.length > 1 ? (
+            <>
+              <label className="sr-only" htmlFor="revision">
+                Revision
+              </label>
+              <select
+                id="revision"
+                className="select revision-select mono"
+                value={revisionId}
+                onChange={(event) => {
+                  followLatest.current =
+                    event.target.value === project.activeRevisionId;
+                  setRevisionId(event.target.value);
+                }}
+              >
+                {project.revisions.map((revision) => (
+                  <option key={revision.id} value={revision.id}>
+                    {revision.sha.slice(0, 7)} ·{" "}
+                    {revision.message || revision.branch}
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : null}
+          {project.kind === "live" ? (
+            <button
+              className="icon-btn"
+              aria-label="Get the latest commit from GitHub"
+              title="Get the latest commit from GitHub"
+              disabled={refreshing}
+              onClick={refresh}
+            >
+              <RefreshCw className={refreshing ? "spin" : undefined} />
             </button>
           ) : null}
-          <Link className="secondary" href="/signout">
-            {user.login}
-          </Link>
+          <button
+            className="btn btn-outline btn-sm"
+            onClick={() => setConnecting(true)}
+            aria-label="Connect agent"
+          >
+            <Bot aria-hidden="true" />
+            <span className="hide-sm">Connect agent</span>
+          </button>
+          <AccountMenu user={user} />
         </div>
       </header>
 
-      <div className="workspace-grid">
-        <section className="viewer-column">
-          <div className="viewer">
-            {project.kind === "live" && !showCut ? (
+      <div className="ws-main">
+        <section className="stage-col" aria-label="Preview">
+          <div className="stage">
+            {live ? (
               previewUrl ? (
                 <iframe
                   ref={iframe}
@@ -414,225 +782,598 @@ export function ProjectWorkspace({
                   sandbox="allow-scripts allow-same-origin"
                   allow="autoplay; fullscreen"
                 />
-              ) : (
-                <div className="viewer-message">Preparing isolated preview…</div>
-              )
-            ) : currentCut ? (
+              ) : null
+            ) : playingCut ? (
               <video
+                key={playingCut.id}
                 data-testid="milestone-video"
                 controls
-                src={`/api/cuts/${currentCut.id}`}
+                src={`/api/cuts/${playingCut.id}`}
                 onTimeUpdate={(event) => {
-                  const time = event.currentTarget.currentTime;
+                  const { currentTime: time, duration } = event.currentTarget;
                   setState((previous) => ({
                     ...previous,
                     time,
-                    frame: Math.floor(time * 30),
+                    total: duration || previous.total,
+                    frame: Math.floor(time * FPS),
                     scene: "video",
                     sceneTime: time,
                   }));
                 }}
               />
-            ) : (
-              <div className="viewer-message">Upload a milestone MP4 to begin.</div>
-            )}
-            {project.kind === "live" && showCut ? (
+            ) : null}
+            {live && !previewUrl && !stageError ? (
+              <div className="stage-overlay" role="status">
+                <div className="inner">
+                  <Loader className="lg spin" aria-hidden="true" />
+                  <p>Loading the film…</p>
+                </div>
+              </div>
+            ) : null}
+            {stageError ? (
+              <div className="stage-overlay" role="alert">
+                <div className="inner">
+                  <TriangleAlert className="lg" aria-hidden="true" />
+                  <h2>Couldn&apos;t load the film</h2>
+                  <p>{stageError}</p>
+                  <p>
+                    Check that this folder holds film/edit.mjs at{" "}
+                    {currentRevision?.sha.slice(0, 7)}.
+                  </p>
+                  <button
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setPreviewError("");
+                      setState((previous) => ({ ...previous, error: "" }));
+                      setPreviewEpoch((value) => value + 1);
+                    }}
+                  >
+                    <RefreshCw aria-hidden="true" /> Try again
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            {!live && !playingCut ? (
+              <div className="stage-overlay">
+                <div className="inner">
+                  <FilmIcon className="lg" aria-hidden="true" />
+                  <h2>No video yet</h2>
+                  <p>Upload an MP4 to start the review.</p>
+                  <button
+                    className="btn btn-outline btn-sm"
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    <Upload aria-hidden="true" /> Upload MP4
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            {shownCut && project.kind === "live" ? (
               <button
-                className="viewer-return"
+                className="btn btn-outline btn-sm stage-back"
                 onClick={() => {
-                  resumeAt.current = { time: stateRef.current.time, playing: false };
-                  setShowCut(false);
+                  resumeAt.current = {
+                    time: stateRef.current.time,
+                    playing: false,
+                  };
+                  setCutId(null);
                   setPreviewEpoch((value) => value + 1);
                 }}
               >
-                Back to live preview
+                <ArrowLeft aria-hidden="true" /> Back to live preview
               </button>
             ) : null}
           </div>
 
-          <div className="review-strip">
-            <span className="frame-chip">
-              {timecode(state.time)} · frame {state.frame}
-            </span>
-            <span>{state.scene || "No scene"}</span>
-            <span className="muted">Revision {currentRevision?.sha.slice(0, 7)}</span>
-            {state.error ? <span className="error-copy">{state.error}</span> : null}
-          </div>
-
-          <form className="note-composer" onSubmit={addNote}>
-            <label htmlFor="note">Add a note at this frame</label>
-            <div className="composer-row">
-              <input
-                id="note"
-                value={noteBody}
-                onChange={(event) => setNoteBody(event.target.value)}
-                placeholder="What should change here?"
-              />
-              <button className="primary" disabled={saving || !revisionId} type="submit">
-                Pin note
-              </button>
-            </div>
-          </form>
-
-          <section className="caption-panel">
-            <div>
-              <h2>Caption edit</h2>
-              <p>Bound to {timecode(state.time)} on revision {currentRevision?.sha.slice(0, 7)}.</p>
-            </div>
-            <form onSubmit={addCaption}>
-              <input
-                aria-label="Current caption"
-                value={captionBefore}
-                onChange={(event) => setCaptionBefore(event.target.value)}
-                placeholder="Current caption"
-              />
-              <input
-                aria-label="Replacement caption"
-                value={captionAfter}
-                onChange={(event) => setCaptionAfter(event.target.value)}
-                placeholder="Replacement caption"
-              />
-              <button className="secondary" disabled={saving} type="submit">
-                Save edit
-              </button>
+          {live || playingCut ? (
+            <form
+              className="composer"
+              onSubmit={mode === "note" ? addNote : addCaption}
+              aria-label={mode === "note" ? "Add a note" : "Suggest a caption"}
+            >
+              <div className="composer-head">
+                <div className="review-strip" aria-live="off">
+                  <span className="frame-chip">
+                    {timecode(state.time)} · frame {state.frame}
+                  </span>
+                  <span className="pill">{state.scene || "camera"}</span>
+                  {currentRevision ? (
+                    <span className="mono">
+                      {currentRevision.sha.slice(0, 7)}
+                    </span>
+                  ) : null}
+                </div>
+                <div
+                  className="segmented"
+                  role="group"
+                  aria-label="What to add"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={mode === "note"}
+                    onClick={() => setMode("note")}
+                  >
+                    Note
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mode === "caption"}
+                    onClick={() => setMode("caption")}
+                  >
+                    Caption
+                  </button>
+                </div>
+              </div>
+              {mode === "note" ? (
+                <textarea
+                  ref={composerRef}
+                  className="textarea"
+                  aria-label="Add a note at this frame"
+                  placeholder="What should change at this frame?"
+                  rows={2}
+                  value={noteBody}
+                  maxLength={4000}
+                  onChange={(event) => {
+                    if (!noteBody && state.playing) sendPreview("studio:pause");
+                    setNoteBody(event.target.value);
+                  }}
+                  onKeyDown={(event) =>
+                    submitOnShortcut(event, () => void addNote())
+                  }
+                />
+              ) : (
+                <div className="composer-caption">
+                  <input
+                    className="input"
+                    aria-label="Current caption"
+                    placeholder="Current caption"
+                    value={captionBefore}
+                    onChange={(event) => setCaptionBefore(event.target.value)}
+                  />
+                  <input
+                    className="input"
+                    aria-label="Replacement caption"
+                    placeholder="New caption"
+                    value={captionAfter}
+                    onChange={(event) => {
+                      if (!captionAfter && state.playing)
+                        sendPreview("studio:pause");
+                      setCaptionAfter(event.target.value);
+                    }}
+                    onKeyDown={(event) =>
+                      submitOnShortcut(event, () => void addCaption())
+                    }
+                  />
+                </div>
+              )}
+              <div className="composer-foot">
+                <span className="hint hide-sm">
+                  <kbd>N</kbd> new note · <kbd>Space</kbd> play · <kbd>←</kbd>
+                  <kbd>→</kbd> frame · <kbd>Ctrl</kbd>
+                  <kbd>Enter</kbd> send
+                </span>
+                <span className="mobile-only" />
+                <button
+                  className="btn btn-primary btn-sm"
+                  type="submit"
+                  disabled={
+                    saving ||
+                    !revisionId ||
+                    !(mode === "note" ? noteBody.trim() : captionAfter.trim())
+                  }
+                >
+                  {mode === "note" ? "Pin note" : "Save edit"}
+                </button>
+              </div>
             </form>
-          </section>
+          ) : null}
         </section>
 
-        <aside className="review-sidebar">
-          <div className="sidebar-heading">
-            <h2>Review notes</h2>
-            <span>{notes.filter((note) => note.status !== "resolved").length} open</span>
-          </div>
-          <div className="notes-list">
-            {notes.length ? (
-              notes.map((note) => (
-                <button
-                  className={`review-note ${note.status}`}
-                  key={note.id}
-                  onClick={() => sendPreview("studio:seek", { time: note.cutTime })}
-                >
-                  <span className="note-time">{timecode(note.cutTime)}</span>
-                  <span className="note-frame">frame {note.frame}</span>
-                  <strong>{note.body}</strong>
-                  <small>
-                    {note.author.name ?? note.author.login} · {note.scene} @{" "}
-                    {note.sceneTime.toFixed(2)}s · {note.revision.sha.slice(0, 7)}
-                  </small>
-                  {note.status === "claimed" ? (
-                    <em>Claimed by {note.claimedBy}</em>
-                  ) : null}
-                  {note.status === "resolved" ? (
-                    <em>
-                      Resolved · {note.resolvedCommit?.slice(0, 7)} · {note.resolution}
-                    </em>
-                  ) : null}
-                </button>
-              ))
+        <aside className="side" aria-label="Review">
+          <Tabs
+            tab={tab}
+            setTab={setTab}
+            counts={{
+              notes: openCount,
+              cuts: project.cuts.length,
+              people: people.length,
+            }}
+          />
+          <div
+            className="panel"
+            role="tabpanel"
+            id={`panel-${tab}`}
+            aria-labelledby={`tab-${tab}`}
+          >
+            {tab === "notes" ? (
+              <>
+                <div className="panel-tools">
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {openCount} open · {(notes?.length ?? 0) - openCount}{" "}
+                    resolved
+                  </span>
+                  <div className="segmented" role="group" aria-label="Show">
+                    <button
+                      type="button"
+                      aria-pressed={filter === "all"}
+                      onClick={() => setFilter("all")}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={filter === "open"}
+                      onClick={() => setFilter("open")}
+                    >
+                      Open
+                    </button>
+                  </div>
+                </div>
+                <div className="panel-body">
+                  {notes === null ? (
+                    [0, 1, 2].map((index) => (
+                      <div
+                        className="skeleton"
+                        style={{ height: 76, margin: 4 }}
+                        key={index}
+                      />
+                    ))
+                  ) : items.length ? (
+                    items.map((item) =>
+                      item.kind === "note" ? (
+                        <NoteCard
+                          key={item.note.id}
+                          note={item.note}
+                          active={activeNote === item.note.id}
+                          onSeek={() => {
+                            setActiveNote(item.note.id);
+                            seek(item.note.cutTime);
+                          }}
+                        />
+                      ) : (
+                        <CaptionCard
+                          key={item.edit.id}
+                          edit={item.edit}
+                          onSeek={() => seek(item.edit.cutTime)}
+                        />
+                      ),
+                    )
+                  ) : (
+                    <div className="panel-empty">
+                      {filter === "open" && notes.length ? (
+                        <>
+                          <CircleCheck aria-hidden="true" />
+                          <strong>All notes resolved</strong>
+                        </>
+                      ) : (
+                        <>
+                          <MessageSquare aria-hidden="true" />
+                          <strong>No notes yet</strong>
+                          <span>
+                            {live || playingCut ? (
+                              <>
+                                Pause on a frame and press <kbd>N</kbd>.
+                              </>
+                            ) : (
+                              "Notes appear once a video is uploaded."
+                            )}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : tab === "cuts" ? (
+              <div className="panel-body padded">
+                {project.cuts.length ? (
+                  <div style={{ display: "grid", gap: 2, margin: "0 -8px" }}>
+                    {project.cuts.map((cut, index) => {
+                      const revision = project.revisions.find(
+                        (item) => item.id === cut.revisionId,
+                      );
+                      return (
+                        <div
+                          className={`cut-row${playingCut?.id === cut.id ? " active" : ""}`}
+                          key={cut.id}
+                        >
+                          <span className="cut-thumb" aria-hidden="true">
+                            <Clapperboard />
+                          </span>
+                          <span style={{ minWidth: 0 }}>
+                            <strong>{cut.name}</strong>
+                            <small>
+                              {megabytes(cut.size)}
+                              {revision ? ` · ${revision.sha.slice(0, 7)}` : ""}
+                            </small>
+                          </span>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            data-testid={
+                              index === 0 ? "play-milestone" : undefined
+                            }
+                            onClick={() => setCutId(cut.id)}
+                          >
+                            <Play aria-hidden="true" /> Play
+                            <span className="sr-only"> {cut.name}</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="muted">
+                    No cuts yet. Agents can attach one with attach_cut, or
+                    upload an MP4.
+                  </p>
+                )}
+                {upload ? (
+                  <div className="field" role="status">
+                    <span>
+                      Uploading {upload.name} ·{" "}
+                      {Math.round(upload.progress * 100)}%
+                    </span>
+                    <div className="progress">
+                      <span style={{ width: `${upload.progress * 100}%` }} />
+                    </div>
+                  </div>
+                ) : (
+                  <label className="dropzone">
+                    <Upload aria-hidden="true" />
+                    <strong>Upload an MP4</strong>
+                    <span>
+                      Attached to{" "}
+                      {currentRevision?.sha.slice(0, 7) ?? "this revision"}
+                    </span>
+                    <input
+                      ref={fileRef}
+                      className="sr-only"
+                      type="file"
+                      accept="video/mp4"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) void uploadFile(file);
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
             ) : (
-              <div className="empty compact">
-                <p>No notes yet. Pause the preview and pin the first one.</p>
+              <div className="panel-body padded">
+                <section>
+                  <h2 className="label" style={{ marginBottom: 4 }}>
+                    Here now
+                  </h2>
+                  {people.map((person) => (
+                    <div className="person" key={person.userId}>
+                      <Avatar
+                        login={person.login}
+                        name={person.name}
+                        image={person.image}
+                      />
+                      <span className="who">
+                        <strong>
+                          {person.name || person.login}
+                          {person.userId === user.id ? " (you)" : ""}
+                        </strong>
+                        <small>At {timecode(person.cutTime)}</small>
+                      </span>
+                      <span className="online" aria-label="Online" />
+                    </div>
+                  ))}
+                </section>
+                <section>
+                  <h2 className="label" style={{ marginBottom: 4 }}>
+                    Reviewers
+                  </h2>
+                  {members.length ? (
+                    members.map((member) => (
+                      <div className="person" key={member.id}>
+                        <Avatar
+                          login={member.login}
+                          name={member.name}
+                          image={member.image}
+                        />
+                        <span className="who">
+                          <strong>{member.name || member.login}</strong>
+                          <small>@{member.login}</small>
+                        </span>
+                        <span className="pill">{member.role}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="muted">Only you so far.</p>
+                  )}
+                </section>
+                <form className="inline-form" onSubmit={addMember}>
+                  <input
+                    className="input"
+                    name="login"
+                    aria-label="GitHub login"
+                    placeholder="GitHub login"
+                    required
+                    autoComplete="off"
+                  />
+                  <button
+                    className="btn btn-outline"
+                    disabled={addingMember}
+                    type="submit"
+                  >
+                    <UserPlus aria-hidden="true" /> Add
+                  </button>
+                </form>
               </div>
             )}
           </div>
-
-          <div className="sidebar-section">
-            <h3>Caption edits</h3>
-            {captions.length ? (
-              captions.slice(0, 5).map((edit) => (
-                <div className="caption-edit" key={edit.id}>
-                  <span>frame {edit.frame}</span>
-                  <s>{edit.before || "(empty)"}</s>
-                  <strong>{edit.after}</strong>
-                </div>
-              ))
-            ) : (
-              <p className="muted">None yet.</p>
-            )}
-          </div>
-
-          <div className="sidebar-section">
-            <h3>Milestone cut</h3>
-            {currentCut ? (
-              <button
-                className="cut-card"
-                onClick={() => setShowCut(true)}
-                data-testid="play-milestone"
-              >
-                ▶ {currentCut.name} · {(currentCut.size / 1024 / 1024).toFixed(2)} MB
-              </button>
-            ) : (
-              <p className="muted">No MP4 attached to this revision.</p>
-            )}
-            <form action={`/api/projects/${projectId}/upload`} method="post">
-              <label className="upload-link">
-                Attach an MP4
-                <input
-                  hidden
-                  type="file"
-                  accept="video/mp4"
-                  onChange={async (event) => {
-                    const file = event.target.files?.[0];
-                    if (!file || !revisionId) return;
-                    setSaving(true);
-                    setError("");
-                    try {
-                      const start = await api<{
-                        uploadId: string;
-                        chunkCount: number;
-                        chunkSize: number;
-                      }>(`/api/projects/${projectId}/cuts`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          revisionId,
-                          name: file.name,
-                          mime: file.type || "video/mp4",
-                          size: file.size,
-                        }),
-                      });
-                      for (let part = 0; part < start.chunkCount; part++) {
-                        const bytes = file.slice(part * start.chunkSize, (part + 1) * start.chunkSize);
-                        const response = await fetch(
-                          `/api/projects/${projectId}/cuts/${start.uploadId}/parts/${part}`,
-                          {
-                            method: "PUT",
-                            headers: { "Content-Type": "application/octet-stream" },
-                            body: bytes,
-                          },
-                        );
-                        if (!response.ok) {
-                          const data = await response.json().catch(() => ({}));
-                          throw new Error(data.error ?? "Upload failed");
-                        }
-                      }
-                      await api(`/api/projects/${projectId}/cuts/${start.uploadId}/complete`, {
-                        method: "POST",
-                      });
-                      await loadProject();
-                    } catch (reason) {
-                      setError(reason instanceof Error ? reason.message : String(reason));
-                    } finally {
-                      setSaving(false);
-                    }
-                  }}
-                />
-              </label>
-            </form>
-          </div>
-
-          <div className="sidebar-section">
-            <h3>Add reviewer</h3>
-            <form className="inline-form" onSubmit={addMember}>
-              <input name="login" placeholder="GitHub login" required />
-              <button disabled={addingMember} type="submit">
-                Add
-              </button>
-            </form>
-          </div>
-          {error ? <p className="form-error sticky-error">{error}</p> : null}
         </aside>
       </div>
+      {project.kind === "upload" && tab !== "cuts" ? (
+        <input
+          ref={fileRef}
+          className="sr-only"
+          type="file"
+          accept="video/mp4"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void uploadFile(file);
+          }}
+        />
+      ) : null}
+      <Dialog
+        open={connecting}
+        onClose={() => setConnecting(false)}
+        title="Connect an AI agent"
+        description="Your agent can read these notes, see the exact frame, and resolve each one with a commit."
+        wide
+      >
+        <AgentSetup project={{ id: project.id, title: project.title }} />
+      </Dialog>
     </main>
+  );
+}
+
+function Tabs({
+  tab,
+  setTab,
+  counts,
+}: {
+  tab: Tab;
+  setTab: (tab: Tab) => void;
+  counts: Record<Tab, number>;
+}) {
+  const order: Tab[] = ["notes", "cuts", "people"];
+  const labels: Record<Tab, string> = {
+    notes: "Notes",
+    cuts: "Cuts",
+    people: "People",
+  };
+  return (
+    <div
+      className="tabs"
+      role="tablist"
+      aria-label="Review panels"
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const next =
+          order[
+            (order.indexOf(tab) +
+              (event.key === "ArrowRight" ? 1 : -1) +
+              order.length) %
+              order.length
+          ];
+        setTab(next);
+        document.getElementById(`tab-${next}`)?.focus();
+      }}
+    >
+      {order.map((key) => (
+        <button
+          key={key}
+          id={`tab-${key}`}
+          className="tab"
+          role="tab"
+          aria-selected={tab === key}
+          aria-controls={`panel-${key}`}
+          tabIndex={tab === key ? 0 : -1}
+          onClick={() => setTab(key)}
+        >
+          {labels[key]}
+          {counts[key] ? <span className="count">{counts[key]}</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function NoteCard({
+  note,
+  active,
+  onSeek,
+}: {
+  note: Note;
+  active: boolean;
+  onSeek: () => void;
+}) {
+  return (
+    <article
+      className={`note ${note.status}${active ? " active" : ""}`}
+      aria-label={`Note at ${timecode(note.cutTime)}`}
+    >
+      <div className="note-head">
+        <Avatar login={note.author.login} name={note.author.name} size="sm" />
+        <span className="who">{note.author.name || note.author.login}</span>
+        <span className="when">{ago(note.createdAt)}</span>
+        <span className="grow" />
+        {note.status === "claimed" ? (
+          <span className="pill pill-warning">
+            <Bot aria-hidden="true" />
+            {note.claimedBy ?? "Claimed"}
+          </span>
+        ) : note.status === "resolved" ? (
+          <span className="pill pill-success">Resolved</span>
+        ) : null}
+        <button
+          className="seek"
+          onClick={onSeek}
+          aria-label={`Go to ${timecode(note.cutTime)}, frame ${note.frame}`}
+        >
+          <Play aria-hidden="true" />
+          {timecode(note.cutTime)}
+        </button>
+      </div>
+      <p className="note-body">{note.body}</p>
+      <span className="note-meta mono">
+        frame {note.frame} · {note.scene} @ {note.sceneTime.toFixed(2)}s ·{" "}
+        {note.revision.sha.slice(0, 7)}
+      </span>
+      {note.status === "resolved" ? (
+        <div className="note-resolution">
+          <CircleCheck aria-hidden="true" />
+          <span>
+            {note.resolution}
+            {note.resolvedCommit ? (
+              <span className="mono"> · {note.resolvedCommit.slice(0, 7)}</span>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+function CaptionCard({
+  edit,
+  onSeek,
+}: {
+  edit: CaptionEdit;
+  onSeek: () => void;
+}) {
+  return (
+    <article
+      className="note"
+      aria-label={`Caption edit at ${timecode(edit.cutTime)}`}
+    >
+      <div className="note-head">
+        <Avatar login={edit.author.login} name={edit.author.name} size="sm" />
+        <span className="who">{edit.author.name || edit.author.login}</span>
+        <span className="when">{ago(edit.createdAt)}</span>
+        <span className="grow" />
+        <span className="pill">Caption</span>
+        <button
+          className="seek"
+          onClick={onSeek}
+          aria-label={`Go to ${timecode(edit.cutTime)}, frame ${edit.frame}`}
+        >
+          <Play aria-hidden="true" />
+          {timecode(edit.cutTime)}
+        </button>
+      </div>
+      <div className="caption-diff">
+        {edit.before ? <s>{edit.before}</s> : null}
+        <span>{edit.after}</span>
+      </div>
+    </article>
   );
 }

@@ -115,6 +115,19 @@ describe("events, project scope and uniqueness", () => {
     expect(otherBranch.repoName).toBe("promo-film");
   });
 
+  it("refuses a live project whose folder has no film/edit.mjs", async () => {
+    await expect(
+      createProject(owner, {
+        title: "Wrong folder",
+        kind: "live",
+        repoOwner: "github",
+        repoName: "promo-film",
+        repoBranch: "main",
+        repoPath: "videos/missing",
+      }),
+    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("No film/edit.mjs") });
+  });
+
   it("limits a project-scoped key to its projects and stops it creating new ones", async () => {
     const scoped = person(owner.id, { agent: "Fixer", tokenId: "tok", scope: "full", projectIds: [second] });
     expect((await visibleProjects(scoped)).map((project) => project.id)).toEqual([second]);
