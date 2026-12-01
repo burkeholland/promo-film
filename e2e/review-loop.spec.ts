@@ -1,4 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -6,10 +8,13 @@ import path from "node:path";
 async function signIn(browser: Browser, login: string) {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto("/login");
-  await page.getByLabel("Local test account").fill(login);
-  await page.getByRole("button", { name: "Sign in locally" }).click();
-  await expect(page).toHaveURL("/");
+  // A cold dev compile can reload /login mid-click, so retry the whole sign-in.
+  await expect(async () => {
+    await page.goto("/login", { waitUntil: "networkidle" });
+    await page.getByLabel("Local test account").fill(login);
+    await page.getByRole("button", { name: "Sign in locally" }).click();
+    await expect(page).toHaveURL("/", { timeout: 10_000 });
+  }).toPass({ timeout: 60_000 });
   return { context, page };
 }
 
@@ -27,6 +32,24 @@ const sha = (bytes: Buffer | Uint8Array) => createHash("sha256").update(bytes).d
 
 function eventsOf(result: { content: Array<{ text: string }> }) {
   return JSON.parse(result.content[0].text) as { events: Array<{ id: string; type: string }>; cursor: string };
+}
+
+async function connectMcp(token: string) {
+  const client = new Client({ name: "e2e-agent", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://localhost:3100/api/mcp"), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  return client;
+}
+
+/** Pads a playable MP4 with a trailing `free` box, which players skip, to make it large. */
+function padMp4(bytes: Buffer, extra: number) {
+  const box = Buffer.alloc(8 + extra);
+  box.writeUInt32BE(box.length, 0);
+  box.write("free", 4, "ascii");
+  return Buffer.concat([bytes, box]);
 }
 
 async function callMcp(token: string, name: string, args: Record<string, unknown>) {
@@ -84,6 +107,13 @@ test("two users review a live film and an MCP agent resolves the note", async ({
     await expect(page.locator('.presence-stack [title="burke"]')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('.presence-stack [title="katie"]')).toBeVisible({ timeout: 20_000 });
   }
+  // The server, not just each page's own state, holds two distinct people.
+  await expect
+    .poll(async () => {
+      const { presence } = await (await reviewer.context.request.get(`/api/projects/${projectId}/presence`)).json();
+      return [...new Set((presence as Array<{ login: string }>).map((person) => person.login))].sort();
+    }, { timeout: 20_000 })
+    .toEqual(["burke", "katie"]);
 
   const film = preview.contentFrame();
   await expect
@@ -106,6 +136,14 @@ test("two users review a live film and an MCP agent resolves the note", async ({
     sha(readFileSync(path.join(process.cwd(), "testdata/mock-repo/assets/video/recording.mp4")).subarray(100, 200)),
   );
 
+  // Pause on a real frame inside the demo scene, then pin the note there.
+  await film.locator("body").evaluate(() => {
+    const api = (window as unknown as { __preview: { seek(t: number): void; play(on: boolean): void } }).__preview;
+    api.play(false);
+    api.seek(2.5);
+  });
+  await expect(owner.page.locator(".frame-chip")).toContainText("frame 75", { timeout: 20_000 });
+  await expect(owner.page.locator(".review-strip")).toContainText("demo");
   await owner.page.getByLabel("Add a note at this frame").fill("The title should land sooner.");
   await owner.page.getByRole("button", { name: "Pin note" }).click();
   await expect(owner.page.getByText("The title should land sooner.")).toBeVisible();
@@ -120,11 +158,25 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   });
 
   const notesResponse = await owner.context.request.get(`/api/projects/${projectId}/notes`);
-  const note = (await notesResponse.json()).notes[0];
+  const pinned = (await notesResponse.json()).notes[0];
+  expect(pinned).toMatchObject({ frame: 75, scene: "demo" });
+  expect(pinned.cutTime).toBeCloseTo(2.5, 2);
+  expect(pinned.sceneTime).toBeCloseTo(2.5, 2);
   const tokenResponse = await owner.context.request.post("/api/tokens", {
     data: { name: "Review fixer", scope: "full", projectIds: [projectId], expiresInDays: 1 },
   });
   const token = (await tokenResponse.json()).token.token as string;
+  // An agent finds the project and the note on its own through a real MCP SDK client.
+  const agent = await connectMcp(token);
+  const projects = (await agent.callTool({ name: "list_projects", arguments: {} })).structuredContent as {
+    projects: Array<{ id: string; name: string }>;
+  };
+  expect(projects.projects.map((project) => project.id)).toEqual([projectId]);
+  const discovered = (
+    await agent.callTool({ name: "list_notes", arguments: { projectId, status: "open" } })
+  ).structuredContent as { notes: Array<{ id: string; body: string; frame: number; revisionId: string }> };
+  const note = discovered.notes.find((item) => item.body === "The title should land sooner.")!;
+  expect(note).toMatchObject({ id: pinned.id, frame: 75 });
   const toolListResponse = await fetch("http://localhost:3100/api/mcp", {
     method: "POST",
     headers: {
@@ -154,11 +206,12 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   const quiet = eventsOf(await callMcp(token, "watch", { projectId, since: watched.cursor, wait: 0 }));
   expect(quiet.events).toEqual([]);
   expect(quiet.cursor).toBe(watched.cursor);
-  const claimed = await callMcp(token, "claim_note", { projectId, noteId: note.id });
-  expect(JSON.stringify(claimed)).toContain("claimed");
-  const frame = await callMcp(token, "get_frame", { projectId, noteId: note.id });
-  expect(JSON.stringify(frame)).toContain("sceneTime");
-  expect(JSON.stringify(frame)).toContain("1111111");
+  const claimed = (await agent.callTool({ name: "claim_note", arguments: { projectId, noteId: note.id } }))
+    .structuredContent as { note: { status: string } };
+  expect(claimed.note.status).toBe("claimed");
+  const frame = (await agent.callTool({ name: "get_frame", arguments: { projectId, noteId: note.id } }))
+    .structuredContent as { frame: { frame: number; scene: string; revisionSha: string } };
+  expect(frame.frame).toMatchObject({ frame: 75, scene: "demo", revisionSha: "1111111111111111111111111111111111111111" });
 
   await callMcp(token, "resolve_note", {
     projectId,
@@ -218,6 +271,40 @@ test("two users review a live film and an MCP agent resolves the note", async ({
     .poll(() => video.evaluate((element) => (element as HTMLVideoElement).currentTime))
     .toBeGreaterThan(0);
 
+  // A take larger than Next's 10 MB proxy buffer uploads whole and replaces the Git copy.
+  const take = padMp4(readFileSync(path.join(process.cwd(), "testdata/mock-repo/assets/video/recording.mp4")), 12 * 1024 * 1024);
+  const uploaded = await owner.context.request.put(
+    `/api/projects/${projectId}/assets?path=${encodeURIComponent("assets/video/recording.mp4")}`,
+    { data: take, headers: { "content-type": "video/mp4" }, timeout: 60_000 },
+  );
+  expect(uploaded.status(), await uploaded.text()).toBe(201);
+  expect((await uploaded.json()).asset).toMatchObject({ size: take.length, sha256: sha(take) });
+  const takeUrl = `${previewSource.origin}${previewSource.pathname.replace(/\/[^/]*$/, "")}/media/recording.mp4`;
+  const whole = await owner.context.request.get(takeUrl, { timeout: 60_000 });
+  expect(whole.status()).toBe(200);
+  expect(sha(await whole.body())).toBe(sha(take));
+  const tail = await owner.context.request.get(takeUrl, { headers: { Range: `bytes=${take.length - 4096}-` } });
+  expect(tail.status()).toBe(206);
+  expect(sha(await tail.body())).toBe(sha(take.subarray(take.length - 4096)));
+  await owner.page.reload();
+  const replayed = owner.page.locator('iframe[title="MCP launch film live preview"]').contentFrame();
+  await expect
+    .poll(() => replayed.locator("#recording").evaluate((element) => (element as HTMLVideoElement).readyState), {
+      timeout: 20_000,
+    })
+    .toBeGreaterThanOrEqual(1);
+  await replayed.locator("#recording").evaluate((element) => {
+    (element as HTMLVideoElement).muted = true;
+    (window as unknown as { __preview: { seek(t: number): void; play(on: boolean): void } }).__preview.seek(4);
+    (window as unknown as { __preview: { play(on: boolean): void } }).__preview.play(true);
+  });
+  await expect
+    .poll(() => replayed.locator("#recording").evaluate((element) => (element as HTMLVideoElement).currentTime), {
+      timeout: 20_000,
+    })
+    .toBeGreaterThan(4.2);
+
+  await agent.close();
   await owner.context.close();
   await reviewer.context.close();
 });

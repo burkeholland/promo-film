@@ -44,6 +44,7 @@ export async function uploadProjectAsset(
   actor: Actor,
   rawPath: string,
   body: ReadableStream<Uint8Array>,
+  expectedSize?: number,
 ) {
   const assetPath = normalizePreviewPath(rawPath);
   if (!ASSET_PATH.test(assetPath)) {
@@ -87,6 +88,9 @@ export async function uploadProjectAsset(
     }
     await flush();
     if (!size) throw new HttpError(400, "Asset is empty");
+    if (expectedSize !== undefined && size !== expectedSize) {
+      throw new HttpError(400, `Received ${size} bytes but Content-Length was ${expectedSize}`);
+    }
     const mime = mimeFor(assetPath);
     await storage.complete(storageKey, chunks, size, mime);
     await storage.clearParts(storageKey);

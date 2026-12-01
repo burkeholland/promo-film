@@ -320,7 +320,9 @@ export function ProjectWorkspace({
 
   async function addMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    // React clears currentTarget once the handler yields, so keep the element before any await.
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setAddingMember(true);
     setError("");
     try {
@@ -329,7 +331,7 @@ export function ProjectWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ login: form.get("login"), role: "reviewer" }),
       });
-      event.currentTarget.reset();
+      formElement.reset();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {

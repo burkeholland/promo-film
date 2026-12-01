@@ -19,5 +19,13 @@ export const PUT = route(async (request, { params }: Context) => {
   const assetPath = new URL(request.url).searchParams.get("path");
   if (!assetPath) throw new HttpError(400, "path is required");
   if (!request.body) throw new HttpError(400, "The asset body is empty");
-  return json({ asset: await uploadProjectAsset(id, actor, assetPath, request.body) }, { status: 201 });
+  const length = request.headers.get("content-length");
+  const expected = length === null ? undefined : Number(length);
+  if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) {
+    throw new HttpError(400, "Content-Length is invalid");
+  }
+  return json(
+    { asset: await uploadProjectAsset(id, actor, assetPath, request.body, expected) },
+    { status: 201 },
+  );
 });

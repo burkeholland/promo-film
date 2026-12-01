@@ -4,6 +4,7 @@ import { env } from "@/server/env";
 export function proxy(request: NextRequest) {
   const response = NextResponse.next();
   response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   response.headers.set("Referrer-Policy", "same-origin");
   response.headers.set(
     "Permissions-Policy",
@@ -32,6 +33,10 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
+// Upload routes stream large bodies. Next clones any body a proxy sees and cuts it at 10 MB,
+// so they are left out of the matcher.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|api/projects/[^/]+/(?:assets|cuts/[^/]+/parts)).*)",
+  ],
 };

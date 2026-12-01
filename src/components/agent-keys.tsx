@@ -40,7 +40,9 @@ export function AgentKeys({ user }: { user: User }) {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    // React clears currentTarget once the handler yields, so keep the element before any await.
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setError("");
     try {
       const result = await request<{ token: { token: string } }>("/api/tokens", {
@@ -54,7 +56,7 @@ export function AgentKeys({ user }: { user: User }) {
         }),
       });
       setFresh(result.token.token);
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));

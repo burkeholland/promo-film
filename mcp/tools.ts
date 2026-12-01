@@ -64,10 +64,11 @@ export function createStudioClient(
   };
 }
 
-function result(data: unknown, text?: string) {
+// MCP requires structuredContent to be an object, so every tool returns a named field.
+function result(data: Record<string, unknown>) {
   return {
-    content: [{ type: "text" as const, text: text ?? JSON.stringify(data, null, 2) }],
-    structuredContent: data as Record<string, unknown>,
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+    structuredContent: data,
   };
 }
 
@@ -86,7 +87,7 @@ export function createPromoStudioServer(client: StudioClient) {
       inputSchema: {},
       annotations: READ_ONLY,
     },
-    async () => result((await client.request("GET", "/api/projects")).projects),
+    async () => result({ projects: (await client.request("GET", "/api/projects")).projects }),
   );
 
   server.registerTool(
@@ -97,7 +98,7 @@ export function createPromoStudioServer(client: StudioClient) {
       inputSchema: { projectId: z.string() },
       annotations: READ_ONLY,
     },
-    async ({ projectId }) => result((await client.request("GET", `/api/projects/${projectId}`)).project),
+    async ({ projectId }) => result({ project: (await client.request("GET", `/api/projects/${projectId}`)).project }),
   );
 
   server.registerTool(
@@ -112,14 +113,14 @@ export function createPromoStudioServer(client: StudioClient) {
       annotations: READ_ONLY,
     },
     async ({ projectId, status }) =>
-      result(
-        (
+      result({
+        notes: (
           await client.request(
             "GET",
             `/api/projects/${projectId}/notes${status ? `?status=${status}` : ""}`,
           )
         ).notes,
-      ),
+      }),
   );
 
   server.registerTool(
@@ -131,14 +132,14 @@ export function createPromoStudioServer(client: StudioClient) {
       annotations: WRITE,
     },
     async ({ projectId, noteId }) =>
-      result(
-        (
+      result({
+        note: (
           await client.request(
             "POST",
             `/api/projects/${projectId}/notes/${noteId}/claim`,
           )
         ).note,
-      ),
+      }),
   );
 
   server.registerTool(
@@ -155,15 +156,15 @@ export function createPromoStudioServer(client: StudioClient) {
       annotations: WRITE,
     },
     async ({ projectId, noteId, commit, reply }) =>
-      result(
-        (
+      result({
+        note: (
           await client.request(
             "POST",
             `/api/projects/${projectId}/notes/${noteId}/resolve`,
             { commit, reply },
           )
         ).note,
-      ),
+      }),
   );
 
   server.registerTool(
@@ -223,14 +224,14 @@ export function createPromoStudioServer(client: StudioClient) {
       annotations: WRITE,
     },
     async ({ projectId, uploadId }) =>
-      result(
-        (
+      result({
+        cut: (
           await client.request(
             "POST",
             `/api/projects/${projectId}/cuts/${uploadId}/complete`,
           )
         ).cut,
-      ),
+      }),
   );
 
   server.registerTool(

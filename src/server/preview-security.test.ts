@@ -5,7 +5,7 @@ import { normalizePreviewPath } from "@/server/github";
 import { createProject } from "@/server/projects";
 import { createPreviewCapability } from "@/server/preview-token";
 import { uploadProjectAsset } from "@/server/assets";
-import { createPreviewServer } from "../../server/preview-server";
+import { createPreviewServer, decodePreviewPath } from "../../server/preview-server";
 import type { Actor } from "@/server/http";
 
 describe("isolated preview security", () => {
@@ -129,5 +129,17 @@ describe("isolated preview security", () => {
     expect(new Uint8Array(await part.arrayBuffer())).toEqual(recording.subarray(start, end + 1));
     const tail = await fetch(url, { headers: { Range: "bytes=-5" } });
     expect(new Uint8Array(await tail.arrayBuffer())).toEqual(recording.subarray(-5));
+  });
+});
+
+describe("preview path decoding", () => {
+  it("decodes ordinary escapes per segment", () => {
+    expect(decodePreviewPath("film/my%20scene.mjs")).toBe("film/my scene.mjs");
+  });
+
+  it("rejects encoded separators, NUL and malformed escapes", () => {
+    for (const raw of ["film%2F..%2Fsecret", "film/a%5Cb", "film/a%00b", "film/%E0%A4%A"]) {
+      expect(decodePreviewPath(raw)).toBeNull();
+    }
   });
 });

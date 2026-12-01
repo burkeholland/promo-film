@@ -40,6 +40,29 @@ describe("GitHub organization access", () => {
       /could not verify/i,
     );
   });
+
+  it("lets a member of one org in when another allowed org refuses the check", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith("/github")
+          ? new Response("SSO required", { status: 403 })
+          : Response.json({ state: "active" }),
+      ),
+    );
+    await expect(hasAllowedOrgMembership("gho_test", ["github", "microsoft"])).resolves.toBe(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith("/github")
+          ? new Response("SSO required", { status: 403 })
+          : new Response("not found", { status: 404 }),
+      ),
+    );
+    await expect(hasAllowedOrgMembership("gho_test", ["github", "microsoft"])).rejects.toThrow(
+      /could not verify/i,
+    );
+  });
 });
 
 describe("current organization authorization", () => {

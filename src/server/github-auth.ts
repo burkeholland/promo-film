@@ -33,19 +33,33 @@ export async function hasAllowedOrgMembership(
   token: string,
   organizations = allowedOrgs(),
 ): Promise<boolean> {
+  // One org can refuse the check (SSO or an OAuth app policy answers 403) while another confirms
+  // the user, so a failure only counts once no allowed org has said yes.
+  let unverified = false;
   for (const organization of organizations) {
-    const response = await fetch(
-      `https://api.github.com/user/memberships/orgs/${encodeURIComponent(organization)}`,
-      { headers: githubHeaders(token), signal: AbortSignal.timeout(15_000) },
-    );
-    if (response.status === 404) continue;
+    let response: Response;
+    try {
+      response = await fetch(
+        `https://api.github.com/user/memberships/orgs/${encodeURIComponent(organization)}`,
+        { headers: githubHeaders(token), signal: AbortSignal.timeout(15_000) },
+      );
+    } catch {
+      unverified = true;
+      continue;
+    }
+    if (response.status === 404) {
+      await response.body?.cancel();
+      continue;
+    }
     if (!response.ok) {
       await response.body?.cancel();
-      throw new GitHubOrgAccessError("GitHub could not verify organization membership");
+      unverified = true;
+      continue;
     }
-    const membership = (await response.json()) as { state?: unknown };
+    const membership = (await response.json().catch(() => ({}))) as { state?: unknown };
     if (membership.state === "active") return true;
   }
+  if (unverified) throw new GitHubOrgAccessError("GitHub could not verify organization membership");
   return false;
 }
 

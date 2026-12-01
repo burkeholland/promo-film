@@ -346,6 +346,11 @@ export async function readPreviewSource(
   const normalized = normalizePreviewPath(filePath);
   const fullPath = path.posix.join(project.repoPath.replaceAll("\\", "/"), normalized);
   const mime = mimeFor(fullPath);
+  // An uploaded recording replaces whatever Git has at the same path (often a placeholder).
+  if (/^assets\/(?:video|sounds)\//.test(normalized)) {
+    const uploaded = await assetSource(project.id, normalized);
+    if (uploaded) return uploaded;
+  }
   const bytes = await gitBytes(project, revisionSha, fullPath);
   if (bytes) {
     const pointer = parseLfsPointer(bytes);
@@ -361,7 +366,5 @@ export async function readPreviewSource(
       };
     }
   }
-  const asset = await assetSource(project.id, normalized);
-  if (asset) return asset;
   throw new HttpError(404, "File not found");
 }

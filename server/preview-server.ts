@@ -180,6 +180,22 @@ function bridgeScript(channel: string) {
 </script>`;
 }
 
+/** Decodes each path segment once. An encoded slash, backslash or NUL would change the path, so it is refused. */
+export function decodePreviewPath(raw: string): string | null {
+  const parts: string[] = [];
+  for (const segment of raw.split("/")) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (/[/\\\0]/.test(decoded)) return null;
+    parts.push(decoded);
+  }
+  return parts.join("/");
+}
+
 function translatePath(raw: string): string {
   if (raw.startsWith("media/")) return `assets/video/${raw.slice("media/".length)}`;
   if (raw.startsWith("sounds/")) return `assets/sounds/${raw.slice("sounds/".length)}`;
@@ -200,8 +216,9 @@ async function serve(
   const pathname = requestPath(request);
   const match = /^\/v\/([^/]+)\/(.*)$/.exec(pathname);
   if (!match) return reject(response, 404, "Preview not found");
-  const capability = decodeURIComponent(match[1]);
-  const raw = match[2] ?? "";
+  const capability = decodePreviewPath(match[1]);
+  const raw = decodePreviewPath(match[2] ?? "");
+  if (capability === null || raw === null) return reject(response, 404, "Preview not found");
   const channel = new URL(request.url ?? "/", "http://preview.invalid").searchParams.get(
     "channel",
   );

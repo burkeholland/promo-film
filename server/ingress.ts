@@ -61,14 +61,24 @@ export function createIngressServer(options: {
       },
       (response) => {
         outgoing.writeHead(response.statusCode ?? 502, response.headers);
+        response.on("error", () => outgoing.destroy());
         response.pipe(outgoing);
       },
     );
     upstream.on("error", () => {
-      if (!outgoing.headersSent) {
-        outgoing.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+      if (outgoing.headersSent) {
+        outgoing.destroy();
+        return;
       }
+      outgoing.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
       outgoing.end("Service unavailable");
+    });
+    // A browser that leaves (a seek, a closed tab, a dropped event stream) must free the upstream
+    // socket, and an aborted upload must not reach the app as a complete body.
+    incoming.on("aborted", () => upstream.destroy());
+    incoming.on("error", () => upstream.destroy());
+    outgoing.on("close", () => {
+      if (!outgoing.writableFinished) upstream.destroy();
     });
     incoming.pipe(upstream);
   });
