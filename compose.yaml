@@ -1,0 +1,47 @@
+# Production-mode stack for checking the container locally. It runs the same image, command and
+# health probe as Azure Container Apps, with a local PostgreSQL in place of the shared VM.
+# GitHub sign-in needs a real OAuth app: set AUTH_GITHUB_ID and AUTH_GITHUB_SECRET in your shell
+# (callback http://localhost:8080/api/auth/callback/github). Without them the stack starts and
+# /api/health answers, but nobody can sign in. For dev sign-in use `npm run dev` on the host.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: promo_studio
+      POSTGRES_USER: promo
+      POSTGRES_PASSWORD: local-only-password
+    ports:
+      - "55432:5432"
+    volumes:
+      - promo-studio-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U promo -d promo_studio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  studio:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      # The host router on 8080 sends each origin to its own server, as the Azure ingress does.
+      # localhost and 127.0.0.1 are different hosts, so the preview stays a separate origin.
+      PROMO_STUDIO_URL: http://localhost:8080
+      PROMO_PREVIEW_URL: http://127.0.0.1:8080
+      AUTH_SECRET: ${AUTH_SECRET:-local-compose-secret-replace-before-use}
+      AUTH_GITHUB_ID: ${AUTH_GITHUB_ID:-not-configured}
+      AUTH_GITHUB_SECRET: ${AUTH_GITHUB_SECRET:-not-configured}
+      PROMO_ALLOWED_GITHUB_ORGS: github,microsoft
+      DATABASE_URL: postgres://promo:local-only-password@db:5432/promo_studio
+      PROMO_VIDEO_STORAGE: disk
+    ports:
+      - "8080:8080"
+    volumes:
+      - promo-studio-data:/app/.data
+
+volumes:
+  promo-studio-db:
+  promo-studio-data:

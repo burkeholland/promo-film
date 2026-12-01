@@ -1,0 +1,289 @@
+import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
+import { getDb, schema } from "@/server/db";
+import { appendEvent } from "@/server/events";
+import { id } from "@/server/ids";
+import { HttpError, type Actor } from "@/server/http";
+import {
+  branchRevision,
+  getRepository,
+  type GitHubRevision,
+} from "@/server/github";
+
+const SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+export interface ProjectInput {
+  title: string;
+  kind: "live" | "upload";
+  repoOwner?: string | null;
+  repoName?: string | null;
+  repoBranch?: string | null;
+  repoPath?: string | null;
+}
+
+export async function visibleProjects(actor: Actor) {
+  const db = await getDb();
+  return db
+    .selectDistinct({
+      id: schema.projects.id,
+      title: schema.projects.title,
+      kind: schema.projects.kind,
+      repoOwner: schema.projects.repoOwner,
+      repoName: schema.projects.repoName,
+      repoBranch: schema.projects.repoBranch,
+      activeRevisionId: schema.projects.activeRevisionId,
+      updatedAt: schema.projects.updatedAt,
+    })
+    .from(schema.projects)
+    .leftJoin(schema.projectMembers, eq(schema.projectMembers.projectId, schema.projects.id))
+    .where(
+      and(
+        or(
+          eq(schema.projects.ownerId, actor.id),
+          eq(schema.projectMembers.userId, actor.id),
+        ),
+        // A key limited to some projects lists only those projects.
+        actor.projectIds?.length ? inArray(schema.projects.id, actor.projectIds) : undefined,
+      ),
+    )
+    .orderBy(desc(schema.projects.updatedAt));
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  for (let current = error; current && typeof current === "object"; ) {
+    if ((current as { code?: string }).code === "23505") return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** Live projects with someone in the room, for the revision poller. */
+export async function liveProjectsWithPresence() {
+  const db = await getDb();
+  return db
+    .selectDistinct({ project: schema.projects, owner: schema.users })
+    .from(schema.projects)
+    .innerJoin(schema.presence, eq(schema.presence.projectId, schema.projects.id))
+    .innerJoin(schema.users, eq(schema.users.id, schema.projects.ownerId))
+    .where(and(eq(schema.projects.kind, "live"), gt(schema.presence.expiresAt, new Date())));
+}
+
+function cleanRepoPath(value: string | null | undefined): string {
+  const clean = (value ?? "").replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+  if (!clean) return "";
+  if (clean.split("/").some((part) => part === "." || part === ".." || !part)) {
+    throw new HttpError(400, "Repository path is invalid");
+  }
+  return clean;
+}
+
+async function insertRevision(
+  projectId: string,
+  revision: GitHubRevision,
+): Promise<typeof schema.revisions.$inferSelect> {
+  if (!SHA_PATTERN.test(revision.sha)) throw new HttpError(502, "GitHub returned an invalid commit");
+  const db = await getDb();
+  const revisionId = id("rev");
+  await db
+    .insert(schema.revisions)
+    .values({
+      id: revisionId,
+      projectId,
+      sha: revision.sha,
+      branch: revision.branch,
+      message: revision.message,
+      author: revision.author,
+      committedAt: revision.committedAt,
+    })
+    .onConflictDoNothing({ target: [schema.revisions.projectId, schema.revisions.sha] });
+  const [stored] = await db
+    .select()
+    .from(schema.revisions)
+    .where(
+      and(
+        eq(schema.revisions.projectId, projectId),
+        eq(schema.revisions.sha, revision.sha),
+      ),
+    )
+    .limit(1);
+  if (!stored) throw new Error("Revision disappeared after insert");
+  return stored;
+}
+
+export async function createProject(actor: Actor, input: ProjectInput) {
+  if (actor.scope && actor.scope !== "full") {
+    throw new HttpError(403, "This token cannot create projects");
+  }
+  if (actor.projectIds?.length) {
+    throw new HttpError(403, "A token limited to some projects cannot create projects");
+  }
+  const title = input.title.trim();
+  if (!title || title.length > 200) throw new HttpError(400, "Project title is invalid");
+  const projectId = id("proj");
+  const repoPath = cleanRepoPath(input.repoPath);
+  // GitHub names are case-insensitive, so they are stored lower-cased for matching and uniqueness.
+  let repoOwner = input.repoOwner?.trim().toLowerCase() || null;
+  let repoName = input.repoName?.trim().toLowerCase() || null;
+  const branch = input.repoBranch?.trim() || null;
+  let revisionInput: GitHubRevision;
+  const db = await getDb();
+
+  if (input.kind === "live") {
+    if (!repoOwner || !repoName || !branch) {
+      throw new HttpError(400, "A live project needs a repository and branch");
+    }
+    const repository = await getRepository(actor, repoOwner, repoName);
+    repoOwner = repository.owner.toLowerCase();
+    repoName = repository.name.toLowerCase();
+    const [existing] = await db
+      .select({ id: schema.projects.id })
+      .from(schema.projects)
+      .where(
+        and(
+          eq(schema.projects.ownerId, actor.id),
+          eq(schema.projects.repoOwner, repoOwner),
+          eq(schema.projects.repoName, repoName),
+          eq(schema.projects.repoBranch, branch),
+          eq(schema.projects.repoPath, repoPath),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      throw new HttpError(409, "You already have a project for this repository, branch and folder", {
+        projectId: existing.id,
+      });
+    }
+    revisionInput = await branchRevision(actor, repoOwner, repoName, branch);
+  } else {
+    revisionInput = {
+      sha: "0".repeat(40),
+      branch: "uploads",
+      message: "Plain MP4 upload",
+      author: actor.name ?? actor.login,
+      committedAt: new Date(),
+    };
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.insert(schema.projects).values({
+      id: projectId,
+      ownerId: actor.id,
+      title,
+      kind: input.kind,
+      repoOwner,
+      repoName,
+      repoBranch: branch,
+      repoPath,
+    });
+    await tx.insert(schema.projectMembers).values({
+      projectId,
+      userId: actor.id,
+      role: "owner",
+    });
+  }).catch((error: unknown) => {
+    if (isUniqueViolation(error)) {
+      throw new HttpError(409, "You already have a project for this repository, branch and folder");
+    }
+    throw error;
+  });
+  const revision = await insertRevision(projectId, revisionInput);
+  await db
+    .update(schema.projects)
+    .set({ activeRevisionId: revision.id, updatedAt: new Date() })
+    .where(eq(schema.projects.id, projectId));
+  await appendEvent(db, {
+    projectId,
+    type: "project.created",
+    actorId: actor.id,
+    payload: { projectId, revisionId: revision.id },
+  });
+  return getProjectSnapshot(projectId);
+}
+
+export async function getProjectSnapshot(projectId: string) {
+  const db = await getDb();
+  const [project] = await db
+    .select()
+    .from(schema.projects)
+    .where(eq(schema.projects.id, projectId))
+    .limit(1);
+  if (!project) throw new HttpError(404, "Project not found");
+  const projectRevisions = await db
+    .select()
+    .from(schema.revisions)
+    .where(eq(schema.revisions.projectId, projectId))
+    .orderBy(desc(schema.revisions.createdAt));
+  const cuts = await db
+    .select({
+      id: schema.videoCuts.id,
+      revisionId: schema.videoCuts.revisionId,
+      name: schema.videoCuts.name,
+      mime: schema.videoCuts.mime,
+      size: schema.videoCuts.size,
+      createdAt: schema.videoCuts.createdAt,
+    })
+    .from(schema.videoCuts)
+    .where(eq(schema.videoCuts.projectId, projectId))
+    .orderBy(desc(schema.videoCuts.createdAt));
+  return {
+    ...project,
+    revisions: projectRevisions,
+    cuts,
+  };
+}
+
+export async function refreshProjectRevision(
+  actor: Actor,
+  project: typeof schema.projects.$inferSelect,
+) {
+  if (project.kind !== "live" || !project.repoOwner || !project.repoName || !project.repoBranch) {
+    throw new HttpError(400, "This project does not have a GitHub branch");
+  }
+  const revision = await branchRevision(
+    actor,
+    project.repoOwner,
+    project.repoName,
+    project.repoBranch,
+  );
+  const stored = await insertRevision(project.id, revision);
+  if (stored.id === project.activeRevisionId) return { project, revision: stored, changed: false };
+  const db = await getDb();
+  const [updated] = await db
+    .update(schema.projects)
+    .set({ activeRevisionId: stored.id, updatedAt: new Date() })
+    .where(eq(schema.projects.id, project.id))
+    .returning();
+  await appendEvent(db, {
+    projectId: project.id,
+    type: "revision.created",
+    actorId: actor.id,
+    payload: { revisionId: stored.id, sha: stored.sha },
+  });
+  return { project: updated, revision: stored, changed: true };
+}
+
+export async function addProjectMember(
+  projectId: string,
+  login: string,
+  role: "reviewer" = "reviewer",
+) {
+  const cleanLogin = login.trim().toLowerCase();
+  const db = await getDb();
+  const [user] = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.login, cleanLogin))
+    .limit(1);
+  if (!user) {
+    throw new HttpError(404, "That person must sign in before they can be added");
+  }
+  await db
+    .insert(schema.projectMembers)
+    .values({ projectId, userId: user.id, role })
+    .onConflictDoUpdate({ target: [schema.projectMembers.projectId, schema.projectMembers.userId], set: { role } });
+  return {
+    id: user.id,
+    login: user.login,
+    name: user.name,
+    role,
+  };
+}

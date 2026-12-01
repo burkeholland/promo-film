@@ -2,6 +2,17 @@
 
 An agent skill that makes a realistic app promo video from a talk track and screenshots.
 
+## Promo Film Studio service
+
+This repository also contains the standalone Promo Film Studio review service under `src/`,
+`server/`, and `mcp/`. It provides collaborative review for live promo-film projects, with
+isolated previews, frame-pinned notes, MCP tools, and milestone MP4 playback. It is separate from
+the promo-film skill toolkit documented below.
+
+For local development with PostgreSQL, run `docker compose up --build`. See
+[`deploy/README.md`](deploy/README.md) for the two-host Azure Container Apps topology and
+production setup. No Azure deployment is performed by this repository's build or test commands.
+
 You record yourself talking (or just a voiceover) and hand over screenshots of the app. The agent
 rebuilds the app's screens in HTML, animates them like a clean screen recording (pointer, typing,
 menus, a slow camera), times every action to the words you say, and cuts that against your

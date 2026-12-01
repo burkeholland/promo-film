@@ -1729,13 +1729,19 @@ async function boot() {
 window.__preview = {
   seek: t => seek(Number(t)),
   play: on => play(on),
-  state: () => ({
+  state: () => {
+    const segment = segmentAt(S.time);
+    const sceneTime = segment ? Math.max(0, S.time - segment.start) : S.time;
+    return {
     time: S.time, total: S.total, playing: S.playing, ended: S.ended, loop: S.loop, rate: S.rate, muted: S.muted,
+    frame: Math.max(0, Math.floor(S.time * FPS)),
+    scene: segment?.film || (segment?.camera ? 'camera' : ''),
+    sceneTime,
     part: R.where, message: $('message').hidden ? '' : $('message').textContent,
     videoTime: video.currentTime, loading: M.loading, error: M.error, expected: filmNames().length,
     films: [...films.values()].map(entry => ({ name: entry.name, ready: Boolean(entry.api), error: entry.error })),
     beats: E.beats, errors: E.errors, recoveries: E.recoveries,
-  }),
+  }; },
 };
 
 requestAnimationFrame(tick);

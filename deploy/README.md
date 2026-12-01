@@ -1,0 +1,104 @@
+# Azure Container Apps deployment
+
+Promo Film Studio is a separate service. Do not deploy it into Markdoc's process or change
+Markdoc's database. The Studio uses its own PostgreSQL database and login on the existing
+PostgreSQL host, plus a separate Blob Storage container for milestone MP4s.
+
+## Required topology
+
+Deploy one Container App in the existing Container Apps environment. The image runs the Studio on
+port 3000, the isolated preview on port 3001, and a small host router on port 8080. Set the
+Container App ingress target port to 8080 and bind both `studio.example.com` and
+`preview.example.com` to that app with valid TLS certificates. The router selects the internal
+service from the request's host header; unknown hosts are rejected.
+
+The preview host must differ from the main app host; a different port on one host is not the
+production isolation boundary. Do not put an authentication proxy, shared cookie domain, or
+credentials in front of the preview host.
+
+The app needs `DATABASE_URL`, `AUTH_SECRET`, `PROMO_STUDIO_URL`, `PROMO_PREVIEW_URL`, and
+`PROMO_VIDEO_CONTAINER_URL`. It also needs the GitHub OAuth client ID and secret, the allowed
+organization list, and a managed identity that can read and write blobs in the configured
+container. The preview process reads project and revision data from the same database, so it
+shares the app's auth secret and database.
+
+OAuth callback URLs come from `PROMO_STUDIO_URL`: the app sets `AUTH_URL` to `<PROMO_STUDIO_URL>/api/auth` unless it is already set, because the custom server sees requests on its internal port. Register `https://<studio host>/api/auth/callback/github` as the GitHub OAuth app's callback URL.
+
+## Before deploying
+
+1. Build and test the image locally. Push it to the approved private registry and pin deployments
+   to its digest, not a mutable tag.
+2. Provision a dedicated database, least-privilege database role, and credentials for Promo
+   Studio on the existing PostgreSQL VM. Do not reuse Markdoc's database or application role.
+3. Create a private Blob Storage container, enable managed identity on both apps, and grant the
+   identity only the required data-plane access to that container.
+4. Create a GitHub OAuth app with the callback URL
+   `https://studio.example.com/api/auth/callback/github`. Configure `read:org` so Studio can
+   verify active membership in the organizations listed in `PROMO_ALLOWED_GITHUB_ORGS`.
+5. Add secrets through Azure Container Apps secret references or the approved secret store.
+   Never commit credentials or put them in a shell command, image, or deployment parameter file.
+6. Configure the Container App with `NODE_ENV=production`, `PROMO_DEV_AUTH=0`,
+   `PROMO_STUDIO_HOST=0.0.0.0`, `PROMO_PREVIEW_HOST=0.0.0.0`,
+   `PROMO_GATEWAY_HOST=0.0.0.0`, `PORT=3000`, `PREVIEW_PORT=3001`, and `GATEWAY_PORT=8080`.
+   Set the public URLs to the actual HTTPS origins.
+7. Set ingress target port 8080 and bind both custom domains to the app. Use HTTP liveness and
+   readiness probes on port 8080, path `/api/health`: the router answers that path on any host
+   (the probe uses the replica's IP) and it returns 503 while the database is unreachable. The
+   image also has a matching Docker `HEALTHCHECK`. Verify `/api/health` on Studio, sign in with an allowed organization account,
+   and verify a project preview from a browser. Confirm the preview request has no cookies or
+   authorization header, and confirm the Studio session cookie is not sent to the preview hostname.
+8. Roll out first to a non-production environment. Keep the prior image digest available for
+   rollback. Database migrations run automatically at application startup; review the migration
+   SQL and take a database backup before the first production rollout.
+
+`assertProductionEnvironment` rejects local auth, missing production settings, and a preview URL
+that shares the Studio hostname. `PROMO_VIDEO_CONTAINER_URL` must be the HTTPS URL of the
+container (not the storage account root). Organization membership is rechecked at least once per
+minute for active accounts; losing all allowed memberships denies access and revokes that user's
+agent keys. No Azure resources are created or changed by this repository's local test or build
+commands.
+
+## Revisions, recordings and caching
+
+- **New commits.** Add a GitHub webhook for `push` events to
+  `https://studio.example.com/api/github/webhook` with the secret in
+  `PROMO_GITHUB_WEBHOOK_SECRET`. Repository and branch names are matched without regard to case.
+  As a backstop, the server polls GitHub every `PROMO_REVISION_POLL_SECONDS` (default 60, `0`
+  turns it off) for live projects that someone has open, and records a revision only when the
+  branch's commit changed.
+- **Files from the repository** are fetched as raw bytes for the pinned commit, so images, fonts
+  and audio arrive intact. Files stored in Git LFS are resolved through the LFS batch API and
+  streamed with byte ranges, with no size limit. Commit files are cached in memory up to
+  `PROMO_REPO_CACHE_MB` (default 256) and served to the browser as immutable.
+- **Recordings that are not in Git** (ignored by `.gitignore`, or too large for the repo) are
+  uploaded once per project and served from the same storage as milestone MP4s:
+  `PUT /api/projects/<id>/assets?path=assets/video/<file>` with an agent key that has `comment`
+  scope, body = the file (up to 250 MB). An uploaded asset overrides the repo copy at that path
+  and is served with `Cache-Control: no-store` so a re-upload shows at once. Paths are limited to
+  `assets/video/` and `assets/sounds/`.
+- **Storage.** `PROMO_VIDEO_STORAGE=azure` (the default when `PROMO_VIDEO_CONTAINER_URL` is set)
+  uses Blob Storage with the managed identity; `disk` keeps files under `PROMO_VIDEO_DIR` and is
+  for local checks only, since a Container App's disk is not durable.
+- `GITHUB_API_URL` and `GITHUB_WEB_URL` point at GitHub Enterprise or a test double; leave them
+  unset for github.com.
+
+## Local checks
+
+The image can be run locally in production mode with a local PostgreSQL:
+
+```powershell
+docker compose up --build
+curl http://localhost:8080/api/health
+```
+
+This uses the same image, command, health probe and host router as Azure: Studio answers at
+`http://localhost:8080` and the isolated preview at `http://127.0.0.1:8080`. Sign-in needs a real
+GitHub OAuth app (set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET` in your shell first, with the
+callback `http://localhost:8080/api/auth/callback/github`). The compose credentials are for this
+machine only and must never be copied into an Azure environment. `docker compose down` stops the
+services and keeps the data; `docker compose down --volumes` discards it.
+
+For development with local sign-in, skip Docker: copy `.env.example` to `.env.local`, leave
+`DATABASE_URL` blank to use local PGlite, then run `npm run dev` and open
+`http://localhost:3000`. Database migrations apply automatically on first use, under a
+PostgreSQL advisory lock so several replicas starting at once do not race.
