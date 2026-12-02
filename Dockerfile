@@ -18,8 +18,8 @@ ENV NODE_ENV=production \
     PORT=3000 \
     PREVIEW_PORT=3001 \
     GATEWAY_PORT=8080 \
-    PROMO_STUDIO_HOST=0.0.0.0 \
-    PROMO_PREVIEW_HOST=0.0.0.0 \
+    PROMO_STUDIO_HOST=127.0.0.1 \
+    PROMO_PREVIEW_HOST=127.0.0.1 \
     PROMO_GATEWAY_HOST=0.0.0.0 \
     PROMO_VIDEO_DIR=/app/.data/videos
 # The app code stays owned by root so the running user cannot rewrite it; only the data
