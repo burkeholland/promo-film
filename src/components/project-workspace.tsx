@@ -10,28 +10,34 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import {
   ArrowLeft,
   Bot,
-  Clapperboard,
+  Captions,
+  Check,
+  ChevronDown,
+  Eye,
   FilmIcon,
+  History,
+  LayoutGrid,
   Loader,
-  Pause,
-  Play,
+  Maximize,
   RefreshCw,
-  Send,
+  Settings,
   TriangleAlert,
   Upload,
   UserPlus,
+  Users,
   Volume2,
   VolumeX,
-  X,
 } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
 import {
+  BotFace,
   CheckView,
-  Inbox,
+  NotesPanel,
   openStills,
   short,
   Thread,
@@ -40,15 +46,18 @@ import {
   type Filter,
   type Member,
   type Note,
+  type Target,
 } from "@/components/notes";
 import {
   AccountMenu,
   api,
   Avatar,
+  Brand,
   Dialog,
   message,
   timecode,
   ToastProvider,
+  useMenu,
   useToast,
   type User,
 } from "@/components/ui";
@@ -91,6 +100,7 @@ type PreviewState = {
   error: string;
   parts?: Part[];
   caption?: string;
+  line?: string;
 };
 type Presence = {
   userId: string;
@@ -101,7 +111,6 @@ type Presence = {
   cutTime: number;
   seenAt: string;
 };
-type Tab = "notes" | "cuts" | "people";
 type FixToast = { sha: string; revisionId: string; by: string; noteIds: string[] };
 
 const FPS = 30;
@@ -180,8 +189,11 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const [noteBody, setNoteBody] = useState("");
   const [captionBefore, setCaptionBefore] = useState("");
   const [captionAfter, setCaptionAfter] = useState("");
-  const [tab, setTab] = useState<Tab>("notes");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [view, setView] = useState<"feed" | "inbox">("feed");
+  const [filter, setFilter] = useState<Filter>("ready");
+  const [dialog, setDialog] = useState<"people" | "versions" | null>(null);
+  const [captionsOn, setCaptionsOn] = useState(true);
+  const playerRef = useRef<HTMLDivElement>(null);
   const [openNoteId, setOpenNoteId] = useState("");
   const [sendBackOpen, setSendBackOpen] = useState(false);
   const [checking, setChecking] = useState<{ noteId: string; queue: string[] } | null>(null);
@@ -346,6 +358,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
 
   const focusComposer = useCallback(() => {
     setMode("note");
+    setOpenNoteId("");
     requestAnimationFrame(() => composerRef.current?.focus());
   }, []);
 
@@ -516,7 +529,6 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
       });
       setNoteBody("");
       await loadReview();
-      setTab("notes");
       setOpenNoteId("");
       toast(`Note pinned at frame ${state.frame}`);
     } catch (reason) {
@@ -543,7 +555,6 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
       setCaptionBefore(captionAfter);
       setCaptionAfter("");
       await loadReview();
-      setTab("notes");
       setOpenNoteId("");
       toast("Caption edit saved");
     } catch (reason) {
@@ -658,7 +669,6 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   };
 
   function openNote(note: Note) {
-    setTab("notes");
     setOpenNoteId(note.id);
     setSendBackOpen(false);
     seek(note.cutTime);
@@ -672,7 +682,6 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     setCutId(null);
     setFixToast(null);
     setChecking({ noteId: ready[0], queue: ready.slice(1) });
-    setTab("notes");
     setOpenNoteId(ready[0]);
     setSendBackOpen(false);
   }
@@ -704,6 +713,34 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     }
   }
 
+  async function resolveNote(note: Note) {
+    try {
+      await api(`/api/projects/${projectId}/notes/${note.id}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      await loadReview();
+      toast("Resolved");
+    } catch (reason) {
+      toast(message(reason), "error");
+    }
+  }
+
+  async function assignNote(note: Note, target: Target) {
+    try {
+      await api(`/api/projects/${projectId}/notes/${note.id}/assign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(target),
+      });
+      await loadReview();
+      toast(target.to === "agent" ? "Given to Copilot" : target.to === "me" ? "It's yours" : "Assigned");
+    } catch (reason) {
+      toast(message(reason), "error");
+    }
+  }
+
   const people = useMemo(() => {
     const byUser = new Map<string, Presence>();
     for (const person of presence) {
@@ -713,9 +750,8 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     }
     return [...byUser.values()];
   }, [presence]);
+  const others = people.filter((person) => person.userId !== user.id);
 
-  const activeCount =
-    notes?.filter((note) => note.status !== "done").length ?? 0;
   const openNote_ = notes?.find((note) => note.id === openNoteId);
   const threadActivity = useMemo(
     () => activity.filter((event) => event.noteId === openNoteId),
@@ -725,19 +761,19 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     project?.revisions.find((revision) => revision.id === project.activeRevisionId)
       ?.sha ?? "";
 
+  useEffect(() => {
+    if (project?.title) document.title = `${project.title} · Promo Studio`;
+  }, [project?.title]);
+
   if (!project) {
     return (
       <main className="ws">
         <header className="ws-bar">
-          <Link className="icon-btn" href="/" aria-label="All projects">
-            <ArrowLeft />
-          </Link>
-          <div className="ws-title">
-            {loadError ? null : (
-              <div className="skeleton" style={{ width: 220, height: 18 }} />
-            )}
+          <Brand />
+          <span className="grow" />
+          <div className="presence-stack">
+            <AccountMenu user={user} title={user.login ?? "you"} />
           </div>
-          <AccountMenu user={user} />
         </header>
         {loadError ? (
           <div className="page narrow">
@@ -753,17 +789,14 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
             </div>
           </div>
         ) : (
-          <div
-            className="ws-main"
-            aria-busy="true"
-            aria-label="Loading project"
-          >
-            <div className="stage-col">
+          <div className="ws-main" aria-busy="true" aria-label="Loading project">
+            <section className="card stage-card">
               <div className="player skeleton" style={{ aspectRatio: "16 / 9" }} />
-              <div className="skeleton" style={{ height: 76 }} />
-              <div className="skeleton" style={{ height: 112 }} />
-            </div>
-            <aside className="side" />
+              <div className="skeleton" style={{ height: 120, marginTop: 30 }} />
+            </section>
+            <aside className="card notes-card">
+              <div className="skeleton" style={{ height: 28, width: 220 }} />
+            </aside>
           </div>
         )}
       </main>
@@ -775,104 +808,104 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     : "";
   const reviewing = live || !!playingCut;
   const pinnable = (notes ?? []).filter((note) => note.status !== "done");
+  const watching = watchingText(others);
 
   return (
     <main className="ws">
       <header className="ws-bar">
-        <Link className="icon-btn" href="/" aria-label="All projects">
-          <ArrowLeft />
-        </Link>
-        <div className="ws-title">
-          <h1>{project.title}</h1>
-          <span className="mono hide-sm">{where(project)}</span>
+        <Brand />
+        <div className="ws-switch" role="group" aria-label="What to watch">
+          {project.kind === "live" ? (
+            <button
+              type="button"
+              aria-pressed={!shownCut}
+              onClick={() => {
+                if (!shownCut) return;
+                setCutId(null);
+                backToLive();
+              }}
+            >
+              Live preview
+            </button>
+          ) : null}
+          <CutsMenu
+            cuts={project.cuts}
+            revisions={project.revisions}
+            playingId={shownCut ? shownCut.id : project.kind === "upload" ? playingCut?.id : undefined}
+            onPlay={(cut) => {
+              setChecking(null);
+              setCutId(cut.id);
+            }}
+            onUpload={() => fileRef.current?.click()}
+          />
         </div>
-        <div className="ws-actions">
+        <div className="ws-people">
+          {upload ? (
+            <span className="upload-status" role="status">
+              Uploading {upload.name} · {Math.round(upload.progress * 100)}%
+            </span>
+          ) : null}
           <div
             className="presence-stack"
             role="group"
-            aria-label={`${people.length} here now`}
+            aria-label={`${people.length || 1} here now`}
           >
-            {people.slice(0, 4).map((person) => (
+            <AccountMenu
+              user={user}
+              title={user.login ?? "you"}
+              extra={(close) => (
+                <ProjectItems
+                  close={close}
+                  onConnect={() => setConnecting(true)}
+                  onPeople={() => setDialog("people")}
+                  onVersions={() => setDialog("versions")}
+                />
+              )}
+            />
+            {others.slice(0, 3).map((person) => (
               <Avatar
                 key={person.userId}
                 login={person.login}
                 name={person.name}
                 image={person.image}
+                size="lg"
                 title={person.login}
               />
             ))}
-            {people.length > 4 ? (
-              <span className="avatar more">+{people.length - 4}</span>
+            {others.length > 3 ? (
+              <span className="avatar lg more">+{others.length - 3}</span>
             ) : null}
           </div>
-          {project.kind === "live" || project.revisions.length > 1 ? (
-            <div className="rev">
-              <label className="sr-only" htmlFor="revision">
-                Revision
-              </label>
-              <select
-                id="revision"
-                className="select revision-select"
-                value={revisionId}
-                onChange={(event) => {
-                  followLatest.current =
-                    event.target.value === project.activeRevisionId;
-                  setRevisionId(event.target.value);
-                }}
-              >
-                {project.revisions.map((revision) => (
-                  <option key={revision.id} value={revision.id}>
-                    {revision.sha.slice(0, 7)} ·{" "}
-                    {revision.message || revision.branch}
-                  </option>
-                ))}
-              </select>
-              {project.kind === "live" ? (
-                <button
-                  className="icon-btn sm"
-                  aria-label="Get the latest commit from GitHub"
-                  title="Get the latest commit from GitHub"
-                  disabled={refreshing}
-                  onClick={refresh}
-                >
-                  <RefreshCw className={refreshing ? "spin" : undefined} />
-                </button>
-              ) : null}
-            </div>
+          {watching ? (
+            <span className="watching hide-sm">
+              <Eye aria-hidden="true" />
+              {watching}
+            </span>
           ) : null}
-          <button
-            className="btn btn-outline btn-sm"
-            onClick={() => setConnecting(true)}
-            aria-label="Connect agent"
-          >
-            <Bot aria-hidden="true" />
-            <span className="hide-sm">Connect agent</span>
-          </button>
-          <AccountMenu user={user} />
         </div>
       </header>
 
       <div className="ws-main">
-        <section className="stage-col" aria-label="Preview">
-          <div className="player">
-            {checkNote ? (
-              <CheckView
-                key={checkNote.id}
-                projectId={projectId}
-                note={checkNote}
-                isAuthor={checkNote.authorId === user.id}
-                authorName={checkNote.author.name || checkNote.author.login}
-                queueLeft={checking?.queue.length ?? 0}
-                onClose={endCheck}
-                onResolve={() => void resolveChecked()}
-                onSendBack={() => {
-                  setOpenNoteId(checkNote.id);
-                  setSendBackOpen(true);
-                  endCheck();
-                }}
-              />
-            ) : (
-              <>
+        <section className="card stage-card" aria-label="Preview">
+          {checkNote ? (
+            <CheckView
+              key={checkNote.id}
+              projectId={projectId}
+              note={checkNote}
+              isAuthor={checkNote.authorId === user.id}
+              authorName={checkNote.author.name || checkNote.author.login}
+              queueLeft={checking?.queue.length ?? 0}
+              onClose={endCheck}
+              onResolve={() => void resolveChecked()}
+              onSendBack={() => {
+                setOpenNoteId(checkNote.id);
+                setSendBackOpen(true);
+                endCheck();
+              }}
+            />
+          ) : (
+            <>
+              <div className="player" ref={playerRef}>
                 <div className="stage">
                   {live ? (
                     previewUrl ? (
@@ -891,8 +924,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                       controls
                       src={`/api/cuts/${playingCut.id}`}
                       onTimeUpdate={(event) => {
-                        const { currentTime: time, duration } =
-                          event.currentTarget;
+                        const { currentTime: time, duration } = event.currentTarget;
                         setState((previous) => ({
                           ...previous,
                           time,
@@ -904,6 +936,9 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                         }));
                       }}
                     />
+                  ) : null}
+                  {live && captionsOn && (state.line || state.caption) ? (
+                    <span className="caption-pill">{state.line || state.caption}</span>
                   ) : null}
                   {live && !previewUrl && !stageError ? (
                     <div className="stage-overlay" role="status">
@@ -951,16 +986,21 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                       </div>
                     </div>
                   ) : null}
-                  {shownCut && project.kind === "live" ? (
-                    <button
-                      className="btn btn-sm stage-back"
-                      onClick={() => {
-                        setCutId(null);
-                        backToLive();
-                      }}
-                    >
-                      <ArrowLeft aria-hidden="true" /> Back to live preview
-                    </button>
+                  {shownCut ? (
+                    <div className="stage-top">
+                      <span className="stage-tag">{shownCut.name}</span>
+                      {project.kind === "live" ? (
+                        <button
+                          className="btn btn-sm stage-back"
+                          onClick={() => {
+                            setCutId(null);
+                            backToLive();
+                          }}
+                        >
+                          <ArrowLeft aria-hidden="true" /> Back to live preview
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
                 {live ? (
@@ -971,18 +1011,14 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                       disabled={!previewUrl || state.loading}
                       onClick={togglePlay}
                     >
-                      {state.playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+                      {state.playing ? <PauseIcon /> : <PlayIcon />}
                     </button>
-                    <span className="clock mono">
-                      {timecode(state.time)}
-                      <span> / {timecode(state.total)}</span>
+                    <span className="clock">
+                      {clock(state.time)} / {clock(state.total)}
                     </span>
-                    <span className="grow" />
-                    <span className="hint-dark hide-sm">
-                      <kbd>N</kbd> note
-                    </span>
+                    <Scrub time={state.time} total={state.total} onSeek={seek} />
                     <button
-                      className="icon-btn sm on-dark"
+                      className="ctl"
                       aria-label={muted ? "Unmute" : "Mute"}
                       aria-pressed={muted}
                       onClick={() => {
@@ -992,374 +1028,221 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                     >
                       {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
                     </button>
+                    <button
+                      className="ctl"
+                      aria-label="Captions"
+                      aria-pressed={captionsOn}
+                      onClick={() => setCaptionsOn((value) => !value)}
+                    >
+                      <Captions aria-hidden="true" />
+                    </button>
+                    <ShortcutsMenu />
+                    <button
+                      className="ctl"
+                      aria-label="Full screen"
+                      onClick={() => {
+                        if (document.fullscreenElement) void document.exitFullscreen();
+                        else void playerRef.current?.requestFullscreen?.();
+                      }}
+                    >
+                      <Maximize aria-hidden="true" />
+                    </button>
                   </div>
                 ) : null}
-              </>
-            )}
-          </div>
-
-          {reviewing && !checkNote ? (
-            <Timeline
-              state={state}
-              notes={pinnable}
-              onSeek={seek}
-              onOpen={openNote}
-            />
-          ) : null}
-
-          {reviewing && !checkNote ? (
-            <form
-              className="composer"
-              onSubmit={mode === "note" ? addNote : addCaption}
-              aria-label={mode === "note" ? "Add a note" : "Suggest a caption"}
-            >
-              <div className="composer-head">
-                <div className="review-strip" aria-live="off">
-                  <span className="composer-label">
-                    {mode === "note" ? "Add a note at" : "Edit the caption at"}
-                  </span>
-                  <span className="frame-chip">
-                    {timecode(state.time)} · frame {state.frame}
-                  </span>
-                  <span className="chip">{state.scene || "camera"}</span>
-                </div>
-                <div
-                  className="segmented"
-                  role="group"
-                  aria-label="What to add"
-                >
+              </div>
+              {reviewing ? (
+                <Timeline
+                  state={state}
+                  notes={pinnable}
+                  fresh={fixToast?.noteIds ?? []}
+                  onSeek={seek}
+                  onOpen={openNote}
+                />
+              ) : null}
+            </>
+          )}
+          {fixToast ? (
+            <div className="fix-toast" role="status">
+              <span className="avatar md bot" aria-hidden="true">
+                <BotFace />
+              </span>
+              <div className="fix-toast-main">
+                <p>
+                  <strong>{fixToast.by}</strong> pushed {short(fixToast.sha)} ·{" "}
+                  {fixToast.noteIds.length} {fixToast.noteIds.length === 1 ? "note" : "notes"} ready
+                  to check
+                </p>
+                <div className="fix-toast-actions">
                   <button
-                    type="button"
-                    aria-pressed={mode === "note"}
-                    onClick={() => setMode("note")}
-                  >
-                    Note
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mode === "caption"}
+                    className="btn btn-sm btn-primary"
                     onClick={() => {
-                      if (mode !== "caption" && state.caption)
-                        setCaptionBefore(state.caption);
-                      setMode("caption");
+                      followLatest.current = false;
+                      setCutId(null);
+                      setChecking(null);
+                      setRevisionId(fixToast.revisionId);
+                      setFixToast(null);
                     }}
                   >
-                    Caption
+                    Load new version
+                  </button>
+                  {openNote_ || view === "inbox" ? (
+                    <button
+                      className="btn btn-sm btn-soft"
+                      onClick={() => startCheck(fixToast.noteIds)}
+                    >
+                      Check all {fixToast.noteIds.length}
+                    </button>
+                  ) : null}
+                  <button className="btn btn-sm btn-ghost" onClick={() => setFixToast(null)}>
+                    Later
                   </button>
                 </div>
               </div>
-              <div className="composer-row">
-                {mode === "note" ? (
-                  <textarea
-                    ref={composerRef}
-                    className="textarea"
-                    aria-label="Add a note at this frame"
-                    placeholder="What should change here?"
-                    rows={1}
-                    value={noteBody}
-                    maxLength={4000}
-                    onChange={(event) => {
-                      if (!noteBody && state.playing) sendPreview("studio:pause");
-                      setNoteBody(event.target.value);
-                    }}
-                    onKeyDown={(event) =>
-                      submitOnEnter(event, () => void addNote())
-                    }
-                  />
-                ) : (
-                  <div className="composer-caption">
-                    <input
-                      className="input"
-                      aria-label="Current caption"
-                      placeholder="Current caption"
-                      value={captionBefore}
-                      onChange={(event) => setCaptionBefore(event.target.value)}
-                    />
-                    <input
-                      className="input"
-                      aria-label="Replacement caption"
-                      placeholder="New caption"
-                      value={captionAfter}
-                      onChange={(event) => {
-                        if (!captionAfter && state.playing)
-                          sendPreview("studio:pause");
-                        setCaptionAfter(event.target.value);
-                      }}
-                      onKeyDown={(event) =>
-                        submitOnEnter(event, () => void addCaption())
-                      }
-                    />
-                  </div>
-                )}
-                <button
-                  className="send-btn lg"
-                  type="submit"
-                  aria-label={mode === "note" ? "Pin note" : "Save edit"}
-                  title={mode === "note" ? "Pin note (Enter)" : "Save edit (Enter)"}
-                  disabled={
-                    saving ||
-                    !revisionId ||
-                    !(mode === "note" ? noteBody.trim() : captionAfter.trim())
-                  }
-                >
-                  <Send aria-hidden="true" />
-                </button>
-              </div>
-            </form>
+            </div>
           ) : null}
         </section>
 
-        <aside className="side" aria-label="Review">
-          <Tabs
-            tab={tab}
-            setTab={setTab}
-            counts={{
-              notes: activeCount,
-              cuts: project.cuts.length,
-              people: people.length,
-            }}
-          />
-          <div
-            className="panel"
-            role="tabpanel"
-            id={`panel-${tab}`}
-            aria-labelledby={`tab-${tab}`}
-          >
-            {tab === "notes" ? (
-              openNote_ ? (
-                <Thread
-                  key={openNote_.id}
-                  projectId={projectId}
-                  note={openNote_}
-                  activity={threadActivity}
-                  members={members}
-                  meId={user.id ?? ""}
-                  latestSha={latestSha}
-                  onBack={() => setOpenNoteId("")}
-                  onSeek={seek}
-                  onCheck={() => startCheck([openNote_.id])}
-                  onChanged={loadReview}
-                  sendBackOpen={sendBackOpen}
-                  setSendBackOpen={setSendBackOpen}
-                />
-              ) : (
-                <Inbox
-                  projectId={projectId}
-                  notes={notes}
-                  captions={captions}
-                  filter={filter}
-                  setFilter={setFilter}
-                  onOpen={openNote}
-                  onSeek={seek}
-                  empty={
-                    reviewing ? (
-                      <>
-                        Pause on a frame and press <kbd>N</kbd>.
-                      </>
-                    ) : (
-                      "Notes appear once a video is uploaded."
-                    )
-                  }
-                />
-              )
-            ) : tab === "cuts" ? (
-              <div className="panel-body padded">
-                {project.cuts.length ? (
-                  <div className="cut-list">
-                    {project.cuts.map((cut, index) => {
-                      const revision = project.revisions.find(
-                        (item) => item.id === cut.revisionId,
-                      );
-                      return (
-                        <div
-                          className={`cut-row${playingCut?.id === cut.id ? " active" : ""}`}
-                          key={cut.id}
-                        >
-                          <span className="cut-thumb" aria-hidden="true">
-                            <Clapperboard />
-                          </span>
-                          <span style={{ minWidth: 0 }}>
-                            <strong>{cut.name}</strong>
-                            <small>
-                              {megabytes(cut.size)}
-                              {revision ? ` · ${revision.sha.slice(0, 7)}` : ""}
-                            </small>
-                          </span>
-                          <button
-                            className="btn btn-outline btn-sm"
-                            data-testid={
-                              index === 0 ? "play-milestone" : undefined
-                            }
-                            onClick={() => {
-                              setChecking(null);
-                              setCutId(cut.id);
-                            }}
-                          >
-                            <Play aria-hidden="true" /> Play
-                            <span className="sr-only"> {cut.name}</span>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="muted">
-                    No cuts yet. Upload an MP4, or let an agent attach one.
-                  </p>
-                )}
-                {upload ? (
-                  <div className="field" role="status">
-                    <span>
-                      Uploading {upload.name} ·{" "}
-                      {Math.round(upload.progress * 100)}%
-                    </span>
-                    <div className="progress">
-                      <span style={{ width: `${upload.progress * 100}%` }} />
-                    </div>
-                  </div>
-                ) : (
-                  <label className="dropzone">
-                    <Upload aria-hidden="true" />
-                    <strong>Upload an MP4</strong>
-                    <span>
-                      Attached to{" "}
-                      {currentRevision?.sha.slice(0, 7) ?? "this revision"}
-                    </span>
-                    <input
-                      ref={fileRef}
-                      className="sr-only"
-                      type="file"
-                      accept="video/mp4"
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) void uploadFile(file);
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
-            ) : (
-              <div className="panel-body padded">
-                <section>
-                  <h2 className="label">Here now</h2>
-                  {people.map((person) => (
-                    <div className="person" key={person.userId}>
-                      <Avatar
-                        login={person.login}
-                        name={person.name}
-                        image={person.image}
-                      />
-                      <span className="who">
-                        <strong>
-                          {person.name || person.login}
-                          {person.userId === user.id ? " (you)" : ""}
-                        </strong>
-                        <small>At {timecode(person.cutTime)}</small>
-                      </span>
-                      <span className="online" aria-label="Online" />
-                    </div>
-                  ))}
-                </section>
-                <section>
-                  <h2 className="label">Reviewers</h2>
-                  {members.length ? (
-                    members.map((member) => (
-                      <div className="person" key={member.id}>
-                        <Avatar
-                          login={member.login}
-                          name={member.name}
-                          image={member.image}
-                        />
-                        <span className="who">
-                          <strong>{member.name || member.login}</strong>
-                          <small>@{member.login}</small>
-                        </span>
-                        <span className="chip">{member.role}</span>
-                      </div>
-                    ))
+        <aside className="card notes-card" aria-label="Review">
+          {openNote_ ? (
+            <Thread
+              key={openNote_.id}
+              projectId={projectId}
+              note={openNote_}
+              activity={threadActivity}
+              members={members}
+              meId={user.id ?? ""}
+              latestSha={latestSha}
+              onBack={() => setOpenNoteId("")}
+              onSeek={seek}
+              onCheck={checkNote?.id === openNote_.id ? undefined : () => startCheck([openNote_.id])}
+              onChanged={loadReview}
+              sendBackOpen={sendBackOpen}
+              setSendBackOpen={setSendBackOpen}
+            />
+          ) : (
+            <>
+              <NotesPanel
+                projectId={projectId}
+                notes={notes}
+                captions={captions}
+                members={members}
+                time={state.time}
+                meId={user.id ?? ""}
+                view={view}
+                setView={setView}
+                filter={filter}
+                setFilter={setFilter}
+                onOpen={openNote}
+                onSeek={seek}
+                onCheck={(note) => startCheck([note.id])}
+                fresh={fixToast?.noteIds ?? []}
+                onCheckAll={() => fixToast && startCheck(fixToast.noteIds)}
+                onResolve={(note) => void resolveNote(note)}
+                onAssign={(note, target) => void assignNote(note, target)}
+                empty={
+                  reviewing ? (
+                    <>
+                      Pause on a frame and press <kbd>N</kbd>.
+                    </>
                   ) : (
-                    <p className="muted">Only you so far.</p>
+                    "Notes appear once a video is uploaded."
+                  )
+                }
+              />
+              {reviewing ? (
+                <form
+                  className={`composer${mode === "caption" ? " caption" : ""}`}
+                  onSubmit={mode === "note" ? addNote : addCaption}
+                  aria-label={mode === "note" ? "Add a note" : "Suggest a caption"}
+                >
+                  <p className="review-strip sr-only" aria-live="off">
+                    <span className="frame-chip">
+                      {timecode(state.time)} · frame {state.frame}
+                    </span>{" "}
+                    · {sceneLabel(state.scene || "camera")}
+                  </p>
+                  {mode === "note" ? (
+                    <textarea
+                      ref={composerRef}
+                      className="composer-input"
+                      aria-label="Add a note at this frame"
+                      placeholder={`Add a note at ${timecode(state.time)}`}
+                      rows={1}
+                      value={noteBody}
+                      maxLength={4000}
+                      onChange={(event) => {
+                        if (!noteBody && state.playing) sendPreview("studio:pause");
+                        setNoteBody(event.target.value);
+                      }}
+                      onKeyDown={(event) => submitOnEnter(event, () => void addNote())}
+                    />
+                  ) : (
+                    <div className="composer-caption">
+                      <input
+                        className="composer-input"
+                        aria-label="Current caption"
+                        placeholder="Current caption"
+                        value={captionBefore}
+                        onChange={(event) => setCaptionBefore(event.target.value)}
+                      />
+                      <input
+                        className="composer-input"
+                        aria-label="Replacement caption"
+                        placeholder={`New caption at ${timecode(state.time)}`}
+                        value={captionAfter}
+                        onChange={(event) => {
+                          if (!captionAfter && state.playing) sendPreview("studio:pause");
+                          setCaptionAfter(event.target.value);
+                        }}
+                        onKeyDown={(event) => submitOnEnter(event, () => void addCaption())}
+                      />
+                    </div>
                   )}
-                </section>
-                <form className="inline-form" onSubmit={addMember}>
-                  <input
-                    className="input"
-                    name="login"
-                    aria-label="GitHub login"
-                    placeholder="GitHub login"
-                    required
-                    autoComplete="off"
-                  />
                   <button
-                    className="btn btn-outline"
-                    disabled={addingMember}
-                    type="submit"
+                    type="button"
+                    className="composer-mode"
+                    aria-label="Caption"
+                    title={mode === "caption" ? "Back to notes" : "Suggest a new caption"}
+                    aria-pressed={mode === "caption"}
+                    onClick={() => {
+                      if (mode !== "caption" && state.caption) setCaptionBefore(state.caption);
+                      setMode(mode === "caption" ? "note" : "caption");
+                    }}
                   >
-                    <UserPlus aria-hidden="true" /> Add
+                    <Captions aria-hidden="true" />
+                  </button>
+                  <button
+                    className="send-btn"
+                    type="submit"
+                    aria-label={mode === "note" ? "Pin note" : "Save edit"}
+                    title={mode === "note" ? "Pin note (Enter)" : "Save edit (Enter)"}
+                    disabled={
+                      saving ||
+                      !revisionId ||
+                      !(mode === "note" ? noteBody.trim() : captionAfter.trim())
+                    }
+                  >
+                    <SendIcon />
                   </button>
                 </form>
-              </div>
-            )}
-          </div>
+              ) : null}
+            </>
+          )}
         </aside>
       </div>
-      {project.kind === "upload" && tab !== "cuts" ? (
-        <input
-          ref={fileRef}
-          className="sr-only"
-          type="file"
-          accept="video/mp4"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) void uploadFile(file);
-          }}
-        />
-      ) : null}
-      {fixToast ? (
-        <div className="fix-toast" role="status">
-          <span className="fix-toast-text">
-            <strong>{fixToast.by}</strong> pushed{" "}
-            <span className="mono">{short(fixToast.sha)}</span> ·{" "}
-            {fixToast.noteIds.length}{" "}
-            {fixToast.noteIds.length === 1 ? "note" : "notes"} ready to check
-          </span>
-          <span className="fix-toast-actions">
-            <button
-              className="btn btn-sm btn-ghost on-dark"
-              onClick={() => {
-                followLatest.current = false;
-                setCutId(null);
-                setChecking(null);
-                setRevisionId(fixToast.revisionId);
-                setFixToast(null);
-              }}
-            >
-              Load new version
-            </button>
-            <button
-              className="btn btn-sm btn-ghost on-dark"
-              onClick={() => setFixToast(null)}
-            >
-              Later
-            </button>
-            <button
-              className="btn btn-sm btn-coral"
-              onClick={() => startCheck(fixToast.noteIds)}
-            >
-              Check all {fixToast.noteIds.length}
-            </button>
-            <button
-              className="icon-btn sm on-dark"
-              aria-label="Dismiss"
-              onClick={() => setFixToast(null)}
-            >
-              <X aria-hidden="true" />
-            </button>
-          </span>
-        </div>
-      ) : null}
+
+      <input
+        ref={fileRef}
+        className="sr-only"
+        type="file"
+        accept="video/mp4"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void uploadFile(file);
+        }}
+      />
       <Dialog
         open={connecting}
         onClose={() => setConnecting(false)}
@@ -1369,18 +1252,351 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
       >
         <AgentSetup project={{ id: project.id, title: project.title }} />
       </Dialog>
+      <Dialog open={dialog === "people"} onClose={() => setDialog(null)} title="People">
+        <div className="people">
+          <section>
+            <h3 className="label">Here now</h3>
+            {people.map((person) => (
+              <div className="person" key={person.userId}>
+                <Avatar login={person.login} name={person.name} image={person.image} />
+                <span className="who">
+                  <strong>
+                    {person.name || person.login}
+                    {person.userId === user.id ? " (you)" : ""}
+                  </strong>
+                  <small>At {timecode(person.cutTime)}</small>
+                </span>
+                <span className="online" aria-label="Online" />
+              </div>
+            ))}
+          </section>
+          <section>
+            <h3 className="label">Reviewers</h3>
+            {members.length ? (
+              members.map((member) => (
+                <div className="person" key={member.id}>
+                  <Avatar login={member.login} name={member.name} image={member.image} />
+                  <span className="who">
+                    <strong>{member.name || member.login}</strong>
+                    <small>@{member.login}</small>
+                  </span>
+                  <span className="chip">{member.role}</span>
+                </div>
+              ))
+            ) : (
+              <p className="muted">Only you so far.</p>
+            )}
+          </section>
+          <form className="inline-form" onSubmit={addMember}>
+            <input
+              className="input"
+              name="login"
+              aria-label="GitHub login"
+              placeholder="GitHub login"
+              required
+              autoComplete="off"
+            />
+            <button className="btn btn-outline" disabled={addingMember} type="submit">
+              <UserPlus aria-hidden="true" /> Add
+            </button>
+          </form>
+        </div>
+      </Dialog>
+      <Dialog
+        open={dialog === "versions"}
+        onClose={() => setDialog(null)}
+        title="Versions"
+        description={where(project)}
+      >
+        <div className="versions" role="radiogroup" aria-label="Version">
+          {project.revisions.map((revision) => (
+            <button
+              key={revision.id}
+              type="button"
+              role="radio"
+              aria-checked={revision.id === revisionId}
+              className="version"
+              onClick={() => {
+                followLatest.current = revision.id === project.activeRevisionId;
+                setCutId(null);
+                setRevisionId(revision.id);
+                setDialog(null);
+              }}
+            >
+              <strong>{revision.message || revision.branch}</strong>
+              <small>
+                {revision.sha.slice(0, 7)}
+                {revision.id === project.activeRevisionId ? " · Latest" : ""}
+              </small>
+            </button>
+          ))}
+        </div>
+        {project.kind === "live" ? (
+          <button className="btn btn-outline" disabled={refreshing} onClick={refresh}>
+            <RefreshCw className={refreshing ? "spin" : undefined} aria-hidden="true" /> Get latest
+            commit
+          </button>
+        ) : null}
+      </Dialog>
     </main>
   );
 }
 
+/** "Katie is watching", "Katie and James are watching", "Katie and 3 others are watching". */
+function watchingText(others: Presence[]) {
+  const names = others.map((person) => firstName(person.name || person.login));
+  if (!names.length) return "";
+  if (names.length === 1) return `${names[0]} is watching`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are watching`;
+  return `${names[0]} and ${names.length - 1} others are watching`;
+}
+
+const firstName = (value: string) => {
+  const first = value.trim().split(/\s+/)[0] ?? "";
+  return first.charAt(0).toUpperCase() + first.slice(1);
+};
+
+/** Scene ids like "end-card" read as "End card". */
+export const sceneLabel = (scene: string) => {
+  const words = scene.replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const clock = (seconds: number) => {
+  const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
+};
+
+function PlayIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M7 4.8v14.4c0 .8.9 1.3 1.6.9l11.3-7.2c.6-.4.6-1.4 0-1.8L8.6 3.9C7.9 3.5 7 4 7 4.8Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="6" y="4" width="4.5" height="16" rx="1.4" fill="currentColor" />
+      <rect x="13.5" y="4" width="4.5" height="16" rx="1.4" fill="currentColor" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M21.4 3.1c.5-.2 1 .3.8.8l-6.6 17.2c-.2.6-1.1.6-1.3 0l-2.6-6.8-6.8-2.6c-.6-.2-.6-1.1 0-1.3L21.4 3.1Z"
+        fill="currentColor"
+      />
+      <path d="m11.7 14.3 4.6-4.6" stroke="#0c53b0" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Scrub({
+  time,
+  total,
+  onSeek,
+}: {
+  time: number;
+  total: number;
+  onSeek: (time: number) => void;
+}) {
+  const track = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const pct = total ? Math.min(100, Math.max(0, (time / total) * 100)) : 0;
+  const seekTo = (event: ReactPointerEvent) => {
+    const box = track.current?.getBoundingClientRect();
+    if (!box || !total) return;
+    const ratio = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+    onSeek(Math.round(ratio * total * FPS) / FPS);
+  };
+  return (
+    <div
+      ref={track}
+      className="scrub"
+      role="slider"
+      tabIndex={-1}
+      aria-label="Seek"
+      aria-valuemin={0}
+      aria-valuemax={Number(total.toFixed(2))}
+      aria-valuenow={Number(time.toFixed(2))}
+      aria-valuetext={timecode(time)}
+      onPointerDown={(event) => {
+        dragging.current = true;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        seekTo(event);
+      }}
+      onPointerMove={(event) => {
+        if (dragging.current) seekTo(event);
+      }}
+      onPointerUp={() => {
+        dragging.current = false;
+      }}
+    >
+      <span className="scrub-fill" style={{ width: `${pct}%` }} />
+      <span className="scrub-thumb" style={{ left: `${pct}%` }} />
+    </div>
+  );
+}
+
+function ShortcutsMenu() {
+  const { open, setOpen, wrap, button, menuId } = useMenu();
+  return (
+    <div className="menu-wrap" ref={wrap}>
+      <button
+        ref={button}
+        className="ctl"
+        aria-label="Shortcuts"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Settings aria-hidden="true" />
+      </button>
+      {open ? (
+        <div className="menu menu-up shortcuts" id={menuId} role="dialog" aria-label="Shortcuts">
+          <p>
+            <kbd>Space</kbd> Play or pause
+          </p>
+          <p>
+            <kbd>←</kbd> <kbd>→</kbd> One frame
+          </p>
+          <p>
+            <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> One second
+          </p>
+          <p>
+            <kbd>N</kbd> Add a note
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CutsMenu({
+  cuts,
+  revisions,
+  playingId,
+  onPlay,
+  onUpload,
+}: {
+  cuts: Cut[];
+  revisions: Revision[];
+  playingId?: string;
+  onPlay: (cut: Cut) => void;
+  onUpload: () => void;
+}) {
+  const { open, setOpen, wrap, button, menuId } = useMenu();
+  return (
+    <div className="menu-wrap" ref={wrap}>
+      <button
+        ref={button}
+        type="button"
+        className={playingId ? "on" : undefined}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {cuts.length ? `MP4 v${cuts.length}` : "MP4"}
+        <ChevronDown aria-hidden="true" />
+      </button>
+      {open ? (
+        <div className="menu cuts-menu" id={menuId} role="menu" aria-label="MP4 cuts">
+          {cuts.map((cut, index) => {
+            const revision = revisions.find((item) => item.id === cut.revisionId);
+            return (
+              <button
+                key={cut.id}
+                className={`menu-item cut-item${cut.id === playingId ? " on" : ""}`}
+                role="menuitem"
+                data-testid={index === 0 ? "play-milestone" : undefined}
+                onClick={() => {
+                  setOpen(false);
+                  onPlay(cut);
+                }}
+              >
+                <span className="cut-thumb" aria-hidden="true">
+                  <PlayIcon />
+                </span>
+                <span className="cut-text">
+                  <strong>{cut.name}</strong>
+                  <small>
+                    v{index + 1} · {megabytes(cut.size)}
+                    {revision ? ` · ${revision.sha.slice(0, 7)}` : ""}
+                  </small>
+                </span>
+              </button>
+            );
+          })}
+          {cuts.length ? null : <p className="menu-empty">No MP4s yet.</p>}
+          <button
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onUpload();
+            }}
+          >
+            <Upload aria-hidden="true" /> Upload MP4
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ProjectItems({
+  close,
+  onConnect,
+  onPeople,
+  onVersions,
+}: {
+  close: () => void;
+  onConnect: () => void;
+  onPeople: () => void;
+  onVersions: () => void;
+}) {
+  const item = (text: string, icon: ReactNode, run: () => void) => (
+    <button
+      className="menu-item"
+      role="menuitem"
+      onClick={() => {
+        close();
+        run();
+      }}
+    >
+      {icon} {text}
+    </button>
+  );
+  return (
+    <>
+      {item("Connect agent", <Bot aria-hidden="true" />, onConnect)}
+      {item("People", <Users aria-hidden="true" />, onPeople)}
+      {item("Versions", <History aria-hidden="true" />, onVersions)}
+      <Link className="menu-item" role="menuitem" href="/">
+        <LayoutGrid aria-hidden="true" /> All projects
+      </Link>
+    </>
+  );
+}
+
+const SCENE_TONES = 5;
+
 function Timeline({
   state,
   notes,
+  fresh,
   onSeek,
   onOpen,
 }: {
   state: PreviewState;
   notes: Note[];
+  fresh: string[];
   onSeek: (time: number) => void;
   onOpen: (note: Note) => void;
 }) {
@@ -1392,26 +1608,38 @@ function Timeline({
     : total
       ? [{ start: 0, length: total, scene: state.scene || "video" }]
       : [];
-  const at = (time: number) => `${total ? Math.min(100, Math.max(0, (time / total) * 100)) : 0}%`;
+  const at = (time: number) =>
+    `${total ? Math.min(100, Math.max(0, (time / total) * 100)) : 0}%`;
   const seekTo = (event: ReactPointerEvent) => {
     const box = track.current?.getBoundingClientRect();
     if (!box || !total) return;
     const ratio = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
     onSeek(Math.round(ratio * total * FPS) / FPS);
   };
+  const scene = sceneLabel(state.scene || "camera");
   return (
     <div className="timeline">
-      <div className="pins" aria-label="Notes on the timeline" role="group">
+      <div className="tl-pins" aria-label="Notes on the timeline" role="group">
         {notes.map((note) => (
           <button
             key={note.id}
-            className={`pin pin-${note.status}`}
+            className={`tl-pin${Math.abs(note.cutTime - state.time) < 0.5 ? " on" : ""}`}
             style={{ left: at(note.cutTime) }}
-            aria-label={`Note at ${timecode(note.cutTime)} by ${note.author.name || note.author.login}`}
+            aria-label={`Note at ${timecode(note.cutTime)} by ${note.author.name || note.author.login}${fresh.includes(note.id) ? ", ready to check" : ""}`}
             title={note.body}
             onClick={() => onOpen(note)}
           >
-            <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="sm" />
+            <Avatar
+              login={note.author.login}
+              name={note.author.name}
+              image={note.author.image}
+              size="md"
+            />
+            {fresh.includes(note.id) ? (
+              <span className="pin-badge" aria-hidden="true">
+                <Check />
+              </span>
+            ) : null}
           </button>
         ))}
       </div>
@@ -1424,7 +1652,7 @@ function Timeline({
         aria-valuemin={0}
         aria-valuemax={Number(total.toFixed(2))}
         aria-valuenow={Number(state.time.toFixed(2))}
-        aria-valuetext={`${timecode(state.time)}, frame ${state.frame}`}
+        aria-valuetext={`${timecode(state.time)}, frame ${state.frame}, ${scene}`}
         onPointerDown={(event) => {
           dragging.current = true;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -1449,67 +1677,26 @@ function Timeline({
         {parts.map((part, index) => (
           <span
             key={`${part.start}-${index}`}
-            className={`seg${state.time >= part.start && state.time < part.start + part.length ? " on" : ""}`}
-            style={{ left: at(part.start), width: total ? `calc(${(part.length / total) * 100}% - 4px)` : 0 }}
+            className={`seg tone-${index % SCENE_TONES}`}
+            style={{
+              left: at(part.start),
+              width: total
+                ? `calc(${(part.length / total) * 100}% - ${index === parts.length - 1 ? 0 : 5}px)`
+                : 0,
+            }}
           >
-            <span>{part.scene}</span>
+            <span>{sceneLabel(part.scene)}</span>
           </span>
         ))}
-        <span className="playhead" style={{ left: at(state.time) }} aria-hidden="true" />
       </div>
-    </div>
-  );
-}
-
-function Tabs({
-  tab,
-  setTab,
-  counts,
-}: {
-  tab: Tab;
-  setTab: (tab: Tab) => void;
-  counts: Record<Tab, number>;
-}) {
-  const order: Tab[] = ["notes", "cuts", "people"];
-  const labels: Record<Tab, string> = {
-    notes: "Notes",
-    cuts: "Cuts",
-    people: "People",
-  };
-  return (
-    <div
-      className="tabs"
-      role="tablist"
-      aria-label="Review panels"
-      onKeyDown={(event) => {
-        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-        event.preventDefault();
-        const next =
-          order[
-            (order.indexOf(tab) +
-              (event.key === "ArrowRight" ? 1 : -1) +
-              order.length) %
-              order.length
-          ];
-        setTab(next);
-        document.getElementById(`tab-${next}`)?.focus();
-      }}
-    >
-      {order.map((key) => (
-        <button
-          key={key}
-          id={`tab-${key}`}
-          className="tab"
-          role="tab"
-          aria-selected={tab === key}
-          aria-controls={`panel-${key}`}
-          tabIndex={tab === key ? 0 : -1}
-          onClick={() => setTab(key)}
+      <span className="playhead" style={{ left: at(state.time) }} aria-hidden="true">
+        <span className="ph-dot" />
+        <span
+          className={`ph-time${state.time / (total || 1) < 0.06 ? " at-start" : state.time / (total || 1) > 0.94 ? " at-end" : ""}`}
         >
-          {labels[key]}
-          {counts[key] ? <span className="count">{counts[key]}</span> : null}
-        </button>
-      ))}
+          {timecode(state.time)}
+        </span>
+      </span>
     </div>
   );
 }

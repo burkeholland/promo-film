@@ -20,8 +20,8 @@ const WAIT_LIMIT_MS = 10 * 60_000;
 
 export function agentPrompt(project?: { id: string; title: string }) {
   const target = project
-    ? `the Promo Film Studio project "${project.title}" (id ${project.id})`
-    : "my Promo Film Studio projects (use list_projects to find them)";
+    ? `the Promo Studio project "${project.title}" (id ${project.id})`
+    : "my Promo Studio projects (use list_projects to find them)";
   return `Review ${target}. Call watch to wait for notes assigned to Copilot. For each one: claim_note, get_frame to see the exact frame, fix it in the repo, and post_progress as you go. Commit and push, then call mark_fix_ready with the full commit SHA and a one-line summary. The author checks the fix. If they send it back, read get_note and try again. Keep watching until I say stop.`;
 }
 

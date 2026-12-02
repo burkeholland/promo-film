@@ -157,7 +157,9 @@ html.bare .top,html.bare .dock,html.bare .caption,html.bare .flash{display:none!
 html.bare .app{grid-template-rows:minmax(0,1fr)!important}
 html.bare,html.bare body,html.bare .room,html.bare .main{background:#000!important}
 html.bare .room{padding:0!important}
-html.bare .stage{border-radius:0!important;box-shadow:none!important}</style>
+html.bare .stage{border-radius:0!important;box-shadow:none!important}
+html.still{color-scheme:light!important}
+html.still,html.still body,html.still .room,html.still .main{background:transparent!important}</style>
 <script>
 (() => {
   const parentOrigin = ${parentOrigin};
@@ -166,6 +168,7 @@ html.bare .stage{border-radius:0!important;box-shadow:none!important}</style>
   const bare = new URLSearchParams(location.search).get("bare");
   if (bare) document.documentElement.classList.add("bare");
   if (bare === "still") {
+    document.documentElement.classList.add("still");
     setInterval(() => {
       const video = document.getElementById("recording");
       if (video && !video.muted) video.muted = true;

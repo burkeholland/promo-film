@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { Clapperboard } from "lucide-react";
+import { BrandMark } from "@/components/ui";
 import { signIn } from "@/auth";
 import { devAuthEnabled, env } from "@/server/env";
 import { currentActor } from "@/server/http";
@@ -22,10 +22,8 @@ export default async function LoginPage() {
     <main className="auth">
       <section className="auth-card" aria-labelledby="login-title">
         <span className="brand wordmark">
-          <span className="brand-mark" aria-hidden="true">
-            <Clapperboard />
-          </span>
-          Promo Film Studio
+          <BrandMark />
+          Promo Studio
         </span>
         <h1 id="login-title" className="wordmark">
           Sign in

@@ -1,8 +1,8 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -15,19 +15,22 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronsLeftRight,
   CircleCheck,
-  Columns2,
-  GitCommitHorizontal,
+  CodeXml,
   Hand,
   MessageSquare,
-  Repeat,
+  Pause,
+  Pin,
+  Play,
   Send,
-  SplitSquareHorizontal,
+  Settings,
+  Sparkles,
   Undo2,
   UserRound,
   X,
 } from "lucide-react";
-import { ago, api, Avatar, message, timecode, useToast } from "@/components/ui";
+import { ago, api, Avatar, message, timecode, useMenu, useToast } from "@/components/ui";
 
 export type NoteStatus = "open" | "assigned" | "in_progress" | "ready" | "done";
 export type Activity = {
@@ -100,7 +103,7 @@ export type CaptionEdit = {
   createdAt: string;
   author: { login: string; name: string | null };
 };
-export type Filter = "all" | "ready" | "working" | "open" | "done";
+export type Filter = "ready" | "working" | "open" | "done";
 
 export const STATUS_LABEL: Record<NoteStatus, string> = {
   open: "Open",
@@ -110,7 +113,7 @@ export const STATUS_LABEL: Record<NoteStatus, string> = {
   done: "Done",
 };
 
-const GROUPS: { key: Exclude<Filter, "all">; label: string; has: NoteStatus[] }[] = [
+const GROUPS: { key: Filter; label: string; has: NoteStatus[] }[] = [
   { key: "ready", label: "Ready to check", has: ["ready"] },
   { key: "working", label: "In progress", has: ["assigned", "in_progress"] },
   { key: "open", label: "Open", has: ["open"] },
@@ -308,7 +311,7 @@ export function StatusPill({ note }: { note: Note }) {
           : "accent";
   return (
     <span className={`status status-${kind}`}>
-      {note.status === "done" ? <Check aria-hidden="true" /> : null}
+      {note.status === "done" || note.status === "ready" ? <Check aria-hidden="true" /> : null}
       {STATUS_LABEL[note.status]}
     </span>
   );
@@ -318,13 +321,8 @@ function AssigneeAvatar({ note }: { note: Note }) {
   if (!note.assignee) return null;
   if (note.assignee.kind === "agent") {
     return (
-      <span
-        className="avatar sm agent"
-        role="img"
-        aria-label="Assigned to Copilot"
-        title="Copilot"
-      >
-        <Bot aria-hidden="true" />
+      <span className="avatar sm bot" role="img" aria-label="Assigned to Copilot" title="Copilot">
+        <BotFace />
       </span>
     );
   }
@@ -339,117 +337,392 @@ function AssigneeAvatar({ note }: { note: Note }) {
   );
 }
 
-/* Inbox */
+/** Copilot's face: a filled robot head, drawn to read at avatar size. */
+export function BotFace() {
+  return (
+    <svg className="bot-face" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="3.6" r="1.7" fill="currentColor" />
+      <path d="M12 5v3" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="3.5" y="7.5" width="17" height="13" rx="4.5" fill="currentColor" />
+      <rect x="1.2" y="11.5" width="2.6" height="5" rx="1.3" fill="currentColor" />
+      <rect x="20.2" y="11.5" width="2.6" height="5" rx="1.3" fill="currentColor" />
+      <circle cx="8.8" cy="13.6" r="1.9" fill="#fff" />
+      <circle cx="15.2" cy="13.6" r="1.9" fill="#fff" />
+    </svg>
+  );
+}
+function PinMark({ on }: { on: boolean }) {
+  return (
+    <span className={`pin-mark${on ? " on" : ""}`} aria-hidden="true">
+      <svg viewBox="0 0 20 20">
+        <circle cx="10" cy="7.6" r="6" fill="currentColor" />
+        <path d="M10 13v5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
 
-export function Inbox({
+const firstName = (person: { name?: string | null; login?: string | null }) => {
+  const word = (person.name || person.login || "Someone").trim().split(/\s+/)[0];
+  return word.charAt(0).toUpperCase() + word.slice(1);
+};
+
+/* Notes panel: a quiet feed by default, the full inbox on demand */
+
+export function NotesPanel({
   projectId,
   notes,
   captions,
+  members,
+  meId,
+  time,
+  view,
+  setView,
   filter,
   setFilter,
   onOpen,
   onSeek,
+  onCheck,
+  fresh,
+  onCheckAll,
+  onResolve,
+  onAssign,
   empty,
 }: {
   projectId: string;
   notes: Note[] | null;
   captions: CaptionEdit[];
+  members: Member[];
+  meId: string;
+  time: number;
+  view: "feed" | "inbox";
+  setView: (view: "feed" | "inbox") => void;
   filter: Filter;
   setFilter: (filter: Filter) => void;
   onOpen: (note: Note) => void;
   onSeek: (time: number) => void;
+  onCheck: (note: Note) => void;
+  fresh: string[];
+  onCheckAll: () => void;
+  onResolve: (note: Note) => void;
+  onAssign: (note: Note, target: Target) => void;
   empty: ReactNode;
 }) {
-  const counts = useMemo(() => {
-    const count: Record<Filter, number> = {
-      all: notes?.length ?? 0,
-      ready: 0,
-      working: 0,
-      open: 0,
-      done: 0,
-    };
-    for (const note of notes ?? [])
-      for (const group of GROUPS)
-        if (group.has.includes(note.status)) count[group.key]++;
-    return count;
-  }, [notes]);
-  const filters: { key: Filter; label: string }[] = [
-    { key: "all", label: "All" },
-    ...GROUPS.map(({ key, label }) => ({ key, label })),
-  ];
-  const groups = GROUPS.filter((group) => filter === "all" || filter === group.key)
-    .map((group) => ({
-      ...group,
-      notes: (notes ?? [])
-        .filter((note) => group.has.includes(note.status))
-        .sort((a, b) => a.cutTime - b.cutTime),
-    }))
-    .filter((group) => group.notes.length);
+  const active = (notes ?? []).filter((note) => note.status !== "done");
+  const inbox = view === "inbox";
+  return (
+    <div className="notes">
+      <div className="notes-head">
+        <h2>{inbox ? "Notes inbox" : "Notes & feedback"}</h2>
+        <button
+          type="button"
+          className="notes-count"
+          aria-expanded={inbox}
+          title={inbox ? "Back to the feed" : "Sort notes by status"}
+          onClick={() => setView(inbox ? "feed" : "inbox")}
+        >
+          {active.length} {active.length === 1 ? "note" : "notes"}
+          <ChevronDown aria-hidden="true" />
+        </button>
+        {fresh.length && !inbox ? (
+          <button type="button" className="btn btn-primary check-all" onClick={onCheckAll}>
+            Check all {fresh.length}
+          </button>
+        ) : null}
+      </div>
+      {inbox ? (
+        <Inbox
+          projectId={projectId}
+          notes={notes}
+          members={members}
+          meId={meId}
+          filter={filter}
+          setFilter={setFilter}
+          onOpen={onOpen}
+          onAssign={onAssign}
+        />
+      ) : (
+        <Feed
+          notes={notes}
+          captions={captions}
+          meId={meId}
+          time={time}
+          fresh={fresh}
+          onOpen={onOpen}
+          onSeek={onSeek}
+          onCheck={onCheck}
+          onResolve={onResolve}
+          empty={empty}
+        />
+      )}
+    </div>
+  );
+}
 
+function Feed({
+  notes,
+  captions,
+  meId,
+  time,
+  fresh,
+  onOpen,
+  onSeek,
+  onCheck,
+  onResolve,
+  empty,
+}: {
+  notes: Note[] | null;
+  captions: CaptionEdit[];
+  meId: string;
+  time: number;
+  fresh: string[];
+  onOpen: (note: Note) => void;
+  onSeek: (time: number) => void;
+  onCheck: (note: Note) => void;
+  onResolve: (note: Note) => void;
+  empty: ReactNode;
+}) {
+  if (notes === null) {
+    return (
+      <div className="feed">
+        {[0, 1, 2].map((index) => (
+          <div className="skeleton" style={{ height: 96, borderRadius: 18 }} key={index} />
+        ))}
+      </div>
+    );
+  }
+  const items = [
+    ...notes
+      .filter((note) => note.status !== "done")
+      .map((note) => ({ time: note.cutTime, note, edit: null })),
+    ...captions.map((edit) => ({ time: edit.cutTime, note: null, edit })),
+  ].sort((a, b) => a.time - b.time);
+  if (!items.length) {
+    return (
+      <div className="feed">
+        <div className="panel-empty">
+          <MessageSquare aria-hidden="true" />
+          <strong>{notes.length ? "All notes are done" : "No notes yet"}</strong>
+          <span>{empty}</span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="feed">
+      {items.map((item) =>
+        item.note ? (
+          <NoteRow
+            key={item.note.id}
+            note={item.note}
+            on={Math.abs(item.note.cutTime - time) < 0.5}
+            fresh={fresh.includes(item.note.id)}
+            isAuthor={item.note.authorId === meId}
+            onOpen={() => onOpen(item.note!)}
+            onCheck={() => onCheck(item.note!)}
+            onResolve={() => onResolve(item.note!)}
+          />
+        ) : (
+          <CaptionRow key={item.edit!.id} edit={item.edit!} onSeek={() => onSeek(item.edit!.cutTime)} />
+        ),
+      )}
+    </div>
+  );
+}
+
+function NoteRow({
+  note,
+  on,
+  fresh,
+  isAuthor,
+  onOpen,
+  onCheck,
+  onResolve,
+}: {
+  note: Note;
+  on: boolean;
+  fresh: boolean;
+  isAuthor: boolean;
+  onOpen: () => void;
+  onCheck: () => void;
+  onResolve: () => void;
+}) {
+  const worker = note.assignee && note.status !== "open" ? note.assignee : null;
   return (
     <>
-      <div className="filters" role="group" aria-label="Show notes">
-        {filters.map((item) => (
+      <article className="row" aria-label={`Note by ${label(note.author)} at ${timecode(note.cutTime)}`}>
+        <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="xl" />
+        <button className={`bubble${on ? " on" : ""}`} onClick={onOpen}>
+          <span className="bubble-head">
+            <strong>{firstName(note.author)}</strong>
+            <span className="t">{timecode(note.cutTime)}</span>
+            {note.round > 1 ? <span className="t">· Round {note.round}</span> : null}
+          </span>
+          <span className="bubble-body">{note.body}</span>
+          {fresh ? (
+            <span className="ready-tag">
+              <Check aria-hidden="true" /> Ready to check
+            </span>
+          ) : null}
+          <PinMark on={on} />
+        </button>
+      </article>
+      {worker ? (
+        <article className="row worker" aria-label={`${worker.kind === "agent" ? "Copilot" : worker.name} on this note`}>
+          {worker.kind === "agent" ? (
+            <span className="avatar xl bot" aria-hidden="true">
+              <BotFace />
+            </span>
+          ) : (
+            <Avatar login={worker.login ?? "?"} name={worker.name} image={worker.image} size="xl" />
+          )}
+          <div className="row-main">
+            <div className="bubble">
+              <span className="bubble-head">
+                <strong>{worker.kind === "agent" ? "Copilot" : firstName(worker)}</strong>
+                <span className="t">{timecode(note.cutTime)}</span>
+              </span>
+              {note.status === "ready" ? (
+                <button className="fix-chip" onClick={onCheck} title="Check the fix">
+                  <span>{note.fixSummary || `Fix ready in ${short(note.fixCommit)}`}</span>
+                  <CircleCheck aria-hidden="true" />
+                </button>
+              ) : note.status === "in_progress" ? (
+                <span className="work">
+                  <span className="bubble-body">{note.progress || "Working on it"}</span>
+                  {note.progressPct != null ? (
+                    <span
+                      className="bar"
+                      role="progressbar"
+                      aria-label="Progress"
+                      aria-valuenow={note.progressPct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <span style={{ width: `${note.progressPct}%` }} />
+                    </span>
+                  ) : null}
+                </span>
+              ) : (
+                <span className="bubble-body muted">Hasn&apos;t started yet</span>
+              )}
+            </div>
+            {note.status === "ready" && isAuthor ? (
+              <button className="resolve-pill" onClick={onResolve}>
+                <Check aria-hidden="true" /> Looks good, resolve
+              </button>
+            ) : null}
+          </div>
+        </article>
+      ) : null}
+    </>
+  );
+}
+
+function CaptionRow({ edit, onSeek }: { edit: CaptionEdit; onSeek: () => void }) {
+  return (
+    <article className="row" aria-label={`Caption edit at ${timecode(edit.cutTime)}`}>
+      <Avatar login={edit.author.login} name={edit.author.name} size="xl" />
+      <button className="bubble" onClick={onSeek} aria-label={`Go to ${timecode(edit.cutTime)}, frame ${edit.frame}`}>
+        <span className="bubble-head">
+          <strong>{firstName(edit.author)}</strong>
+          <span className="t">{timecode(edit.cutTime)} · Caption</span>
+        </span>
+        <span className="caption-diff">
+          {edit.before ? <s>{edit.before}</s> : null}
+          <span>{edit.after}</span>
+        </span>
+      </button>
+    </article>
+  );
+}
+
+/* Inbox */
+
+const SEGMENTS: { key: Filter; label: string }[] = [
+  { key: "open", label: "Open" },
+  { key: "working", label: "In progress" },
+  { key: "ready", label: "Ready to check" },
+  { key: "done", label: "Done" },
+];
+
+export function Inbox({
+  projectId,
+  notes,
+  members,
+  meId,
+  filter,
+  setFilter,
+  onOpen,
+  onAssign,
+}: {
+  projectId: string;
+  notes: Note[] | null;
+  members: Member[];
+  meId: string;
+  filter: Filter;
+  setFilter: (filter: Filter) => void;
+  onOpen: (note: Note) => void;
+  onAssign: (note: Note, target: Target) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    notes: (notes ?? [])
+      .filter((note) => group.has.includes(note.status))
+      .sort((a, b) => a.cutTime - b.cutTime),
+  }));
+  const count = (key: Filter) => groups.find((group) => group.key === key)?.notes.length ?? 0;
+  const shown = groups.filter((group) => group.notes.length);
+  const current = shown.some((group) => group.key === filter) ? filter : shown[0]?.key;
+  return (
+    <>
+      <div className="status-seg" role="group" aria-label="Jump to">
+        {SEGMENTS.map((item) => (
           <button
             key={item.key}
             type="button"
-            className="filter"
-            aria-pressed={filter === item.key}
-            onClick={() => setFilter(item.key)}
+            aria-pressed={current === item.key}
+            disabled={!count(item.key)}
+            onClick={() => {
+              setFilter(item.key);
+              list.current
+                ?.querySelector(`[data-group="${item.key}"]`)
+                ?.scrollIntoView({ block: "start", behavior: "smooth" });
+            }}
           >
             {item.label}
-            <span className="n">{counts[item.key]}</span>
+            {count(item.key) ? <span className="n">{count(item.key)}</span> : null}
           </button>
         ))}
       </div>
-      <div className="inbox">
+      <div className="inbox" ref={list}>
         {notes === null ? (
-          [0, 1, 2].map((index) => (
-            <div className="skeleton" style={{ height: 92 }} key={index} />
+          [0, 1, 2].map((index) => <div className="skeleton" style={{ height: 112 }} key={index} />)
+        ) : shown.length ? (
+          shown.map((group) => (
+            <section key={group.key} className="group" data-group={group.key} aria-label={group.label}>
+              <h3 className="group-head">
+                {group.label}
+                <span>{group.notes.length}</span>
+              </h3>
+              {group.notes.map((note) => (
+                <InboxCard
+                  key={note.id}
+                  projectId={projectId}
+                  note={note}
+                  members={members}
+                  meId={meId}
+                  onOpen={() => onOpen(note)}
+                  onAssign={(target) => onAssign(note, target)}
+                />
+              ))}
+            </section>
           ))
-        ) : groups.length || (filter === "all" && captions.length) ? (
-          <>
-            {groups.map((group) => (
-              <section key={group.key} className="group" aria-label={group.label}>
-                <h3 className="group-head">
-                  {group.label}
-                  <span>{group.notes.length}</span>
-                </h3>
-                {group.notes.map((note) => (
-                  <NoteCard
-                    key={note.id}
-                    projectId={projectId}
-                    note={note}
-                    onOpen={() => onOpen(note)}
-                  />
-                ))}
-              </section>
-            ))}
-            {filter === "all" && captions.length ? (
-              <section className="group" aria-label="Caption edits">
-                <h3 className="group-head">
-                  Caption edits<span>{captions.length}</span>
-                </h3>
-                {captions.map((edit) => (
-                  <CaptionCard
-                    key={edit.id}
-                    edit={edit}
-                    onSeek={() => onSeek(edit.cutTime)}
-                  />
-                ))}
-              </section>
-            ) : null}
-          </>
-        ) : filter !== "all" && notes.length ? (
-          <div className="panel-empty">
-            <CircleCheck aria-hidden="true" />
-            <strong>Nothing here</strong>
-          </div>
         ) : (
           <div className="panel-empty">
             <MessageSquare aria-hidden="true" />
             <strong>No notes yet</strong>
-            <span>{empty}</span>
           </div>
         )}
       </div>
@@ -457,100 +730,75 @@ export function Inbox({
   );
 }
 
-function NoteCard({
+function InboxCard({
   projectId,
   note,
+  members,
+  meId,
   onOpen,
+  onAssign,
 }: {
   projectId: string;
   note: Note;
+  members: Member[];
+  meId: string;
   onOpen: () => void;
+  onAssign: (target: Target) => void;
 }) {
-  const working =
-    note.status === "in_progress" && note.assignee?.kind === "agent";
+  const agentWorking = note.status === "in_progress" && note.assignee?.kind === "agent";
   return (
-    <article className={`nc nc-${note.status}`}>
-      <div className="nc-thumb">
+    <article className="ic">
+      <button className="ic-thumb" onClick={onOpen} tabIndex={-1} aria-hidden="true">
         <Still
           projectId={projectId}
           revisionId={note.status === "ready" ? note.fixRevisionId : note.revision.id}
           time={note.cutTime}
           title={`Frame at ${timecode(note.cutTime)}`}
         />
-      </div>
-      <div className="nc-main">
-        <div className="nc-top">
+      </button>
+      <div className="ic-main">
+        <span className="ic-chip">
+          {timecode(note.cutTime)}
+          <span aria-hidden="true">·</span>
+          {sceneName(note.scene)}
+        </span>
+        <span className="ic-who">
           <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="sm" />
-          <span className="who">{label(note.author)}</span>
-          <span className="when">{ago(note.createdAt)}</span>
-          <span className="grow" />
-          <StatusPill note={note} />
-        </div>
-        <button className="nc-link" onClick={onOpen}>
+          <strong>{label(note.author)}</strong>
+        </span>
+        <button className="ic-body" onClick={onOpen}>
           {note.body}
         </button>
-        {note.status === "ready" && note.fixSummary ? (
-          <p className="nc-fix">
-            <GitCommitHorizontal aria-hidden="true" />
-            <span>{note.fixSummary}</span>
-          </p>
-        ) : null}
-        {working ? (
-          <div className="nc-work" aria-label="Copilot is working">
-            <span className="nc-work-text">
-              <span className="dot" aria-hidden="true" />
-              {note.progress || "Copilot is working"}
+      </div>
+      <div className="ic-side">
+        {note.status === "open" ? (
+          <AssignMenu members={members} meId={meId} label="Open" quiet onPick={onAssign} />
+        ) : agentWorking ? (
+          <span className="status status-working">
+            <Bot aria-hidden="true" /> Copilot is working
+            <span className="dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
             </span>
-            {note.progressPct != null ? (
-              <span className="bar" aria-hidden="true">
-                <span style={{ width: `${note.progressPct}%` }} />
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="nc-foot">
-          <span className="chip mono">
-            {timecode(note.cutTime)} · {note.scene}
           </span>
-          {note.round > 1 ? <span className="chip">Round {note.round}</span> : null}
-          <span className="grow" />
-          <AssigneeAvatar note={note} />
-        </div>
+        ) : (
+          <StatusPill note={note} />
+        )}
+        <AssigneeAvatar note={note} />
       </div>
     </article>
   );
 }
 
-function CaptionCard({ edit, onSeek }: { edit: CaptionEdit; onSeek: () => void }) {
-  return (
-    <article className="nc nc-caption" aria-label={`Caption edit at ${timecode(edit.cutTime)}`}>
-      <div className="nc-main">
-        <div className="nc-top">
-          <Avatar login={edit.author.login} name={edit.author.name} size="sm" />
-          <span className="who">{label(edit.author)}</span>
-          <span className="when">{ago(edit.createdAt)}</span>
-        </div>
-        <div className="caption-diff">
-          {edit.before ? <s>{edit.before}</s> : null}
-          <span>{edit.after}</span>
-        </div>
-        <div className="nc-foot">
-          <button
-            className="chip chip-btn mono"
-            onClick={onSeek}
-            aria-label={`Go to ${timecode(edit.cutTime)}, frame ${edit.frame}`}
-          >
-            {timecode(edit.cutTime)} · {edit.scene}
-          </button>
-        </div>
-      </div>
-    </article>
-  );
-}
+export const sceneName = (scene: string) => {
+  const words = scene.replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 /* Assign menu */
 
-type Target = { to: "agent" | "me" | "user"; userId?: string };
+export type Target = { to: "agent" | "me" | "user"; userId?: string };
 
 function AssignMenu({
   members,
@@ -558,45 +806,17 @@ function AssignMenu({
   onPick,
   label: buttonLabel = "Assign",
   disabled,
+  quiet,
 }: {
   members: Member[];
   meId: string;
   onPick: (target: Target) => void;
   label?: string;
   disabled?: boolean;
+  quiet?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const id = useId();
-  useEffect(() => {
-    if (!open) return;
-    const items = () => [
-      ...(wrap.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
-    ];
-    items()[0]?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpen(false);
-        button.current?.focus();
-      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        const list = items();
-        const at = list.indexOf(document.activeElement as HTMLElement);
-        list[(at + (event.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
-      } else if (event.key === "Tab") setOpen(false);
-    };
-    const onDown = (event: MouseEvent) => {
-      if (!wrap.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
-    };
-  }, [open]);
+  const { open, setOpen, wrap, button, menuId } = useMenu();
+  const me = members.find((member) => member.id === meId);
   const pick = (target: Target) => {
     setOpen(false);
     onPick(target);
@@ -605,26 +825,32 @@ function AssignMenu({
     <div className="menu-wrap" ref={wrap}>
       <button
         ref={button}
-        className="btn btn-primary btn-sm"
+        className={quiet ? "btn btn-outline btn-sm assign-btn" : "btn btn-primary btn-sm"}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={open ? id : undefined}
+        aria-controls={open ? menuId : undefined}
         disabled={disabled}
         onClick={() => setOpen((value) => !value)}
       >
-        {buttonLabel} <ChevronDown aria-hidden="true" />
+        {buttonLabel}
+        {quiet ? null : <ChevronDown aria-hidden="true" />}
       </button>
       {open ? (
-        <div className="menu menu-up" id={id} role="menu" aria-label="Assign to">
+        <div className="menu assign-menu" id={menuId} role="menu" aria-label="Assign to">
+          <p className="menu-title">Assign to…</p>
           <button className="menu-item" role="menuitem" onClick={() => pick({ to: "agent" })}>
-            <span className="avatar sm agent" aria-hidden="true">
-              <Bot />
+            <span className="avatar sm bot" aria-hidden="true">
+              <BotFace />
             </span>
-            Copilot
-            <span className="menu-tag">Recommended</span>
+            Copilot <span className="menu-tag">(recommended)</span>
           </button>
           <button className="menu-item" role="menuitem" onClick={() => pick({ to: "me" })}>
-            <Hand aria-hidden="true" /> Take it myself
+            {me ? (
+              <Avatar login={me.login} name={me.name} image={me.image} size="sm" />
+            ) : (
+              <Hand aria-hidden="true" />
+            )}{" "}
+            Me
           </button>
           {members
             .filter((member) => member.id !== meId)
@@ -654,26 +880,35 @@ function eventText(event: Activity, note: Note): ReactNode {
     case "assigned":
       return (
         <>
-          <strong>{who}</strong> gave this to <strong>{target}</strong>
+          <strong>{who}</strong> assigned this to <strong>{target}</strong>
         </>
       );
     case "started":
       return (
         <>
-          <strong>{who}</strong> started{event.round > 1 ? ` round ${event.round}` : ""}
+          <strong>{who}</strong> started working{event.round > 1 ? ` on round ${event.round}` : ""}
         </>
       );
     case "resolved":
       return (
         <>
           <strong>{who}</strong> resolved this
-          {note.resolvedCommit ? <span className="mono"> · {short(note.resolvedCommit)}</span> : null}
+          {note.resolvedCommit ? ` in ${short(note.resolvedCommit)}` : ""}
         </>
       );
     default:
       return null;
   }
 }
+
+const sysIcon = (kind: Activity["kind"]) =>
+  kind === "assigned" ? (
+    <UserRound />
+  ) : kind === "started" ? (
+    <Settings />
+  ) : (
+    <CircleCheck />
+  );
 
 export function Thread({
   projectId,
@@ -697,7 +932,7 @@ export function Thread({
   latestSha: string;
   onBack: () => void;
   onSeek: (time: number) => void;
-  onCheck: () => void;
+  onCheck?: () => void;
   onChanged: () => Promise<void>;
   sendBackOpen: boolean;
   setSendBackOpen: (open: boolean) => void;
@@ -706,8 +941,9 @@ export function Thread({
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState("");
   const isAuthor = note.authorId === meId;
-  const isWorker = note.status === "in_progress" && note.claimedByUserId === meId && note.assignee?.kind !== "agent";
-  const author = label(note.author);
+  const isWorker =
+    note.status === "in_progress" && note.claimedByUserId === meId && note.assignee?.kind !== "agent";
+  const sendingBack = sendBackOpen && isAuthor && note.status === "ready";
 
   async function call(path: string, body: unknown, done?: string) {
     setBusy(true);
@@ -741,162 +977,67 @@ export function Thread({
       target.to === "agent" ? "Given to Copilot" : target.to === "me" ? "It's yours" : "Assigned",
     );
 
+  const lastFix = [...activity].reverse().find((event) => event.kind === "fix_ready");
+  const worker = note.assignee?.kind === "agent" ? "Copilot" : (note.assignee?.name ?? "Someone");
+  const scroller = useRef<HTMLDivElement>(null);
+  const jumped = useRef(false);
+  // A note that's ready to check opens on its fix, since that's what the reader came for.
+  useEffect(() => {
+    if (jumped.current || note.status !== "ready" || !lastFix) return;
+    const box = scroller.current;
+    const cards = box?.querySelectorAll<HTMLElement>(".tl-fix");
+    const card = cards?.[cards.length - 1];
+    if (!card || !box) return;
+    jumped.current = true;
+    // Show the fix card in full and start the view on a whole item, so nothing above it is cut in half.
+    const top = (el: Element) => el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    const need = top(card) + card.getBoundingClientRect().height - box.clientHeight;
+    const items = Array.from(box.querySelectorAll<HTMLElement>("li"));
+    const start = items.map(top).find((y) => y - 6 >= need) ?? top(card);
+    box.scrollTop = Math.max(0, Math.min(start - 6, top(card) - 12));
+  }, [note.status, lastFix]);
+
   return (
     <div className="thread">
       <div className="thread-bar">
-        <button className="btn btn-ghost btn-sm" onClick={onBack}>
+        <button className="btn btn-ghost btn-sm back-btn" onClick={onBack}>
           <ArrowLeft aria-hidden="true" /> All notes
         </button>
         <span className="grow" />
-        {note.round > 1 ? <span className="chip">Round {note.round}</span> : null}
-        <StatusPill note={note} />
+        {sendingBack ? null : (
+          <>
+            {note.round > 1 ? <span className="chip">Round {note.round}</span> : null}
+            <StatusPill note={note} />
+          </>
+        )}
       </div>
-      <div className="thread-scroll">
-        <div className="thread-frame">
-          <Still
-            projectId={projectId}
-            revisionId={note.revision.id}
-            time={note.cutTime}
-            title={`Frame ${note.frame} of ${short(note.revision.sha)}`}
-          />
-          <button
-            className="chip chip-btn chip-on-frame mono"
-            onClick={() => onSeek(note.cutTime)}
-            aria-label={`Go to ${timecode(note.cutTime)}, frame ${note.frame}`}
-          >
-            {timecode(note.cutTime)} · {note.scene} · frame {note.frame}
-          </button>
-        </div>
-        <ol className="tl" aria-label="Thread">
-          <li className="tl-msg">
-            <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="sm" />
+      {sendingBack ? (
+        <div className="thread-scroll">
+          <span className="round-pill">Round {note.round + 1}</span>
+          <div className="sb-card">
+            <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="xl" />
             <div>
-              <div className="tl-head">
-                <strong>{author}</strong>
+              <div className="sb-head">
+                <strong>{firstName(note.author)}</strong>
                 <span className="when">{ago(note.createdAt)}</span>
               </div>
-              <p className="tl-body">{note.body}</p>
+              <p className="sb-body">{note.body}</p>
             </div>
-          </li>
-          {activity.map((event) => {
-            if (event.kind === "reply" || event.kind === "sent_back") {
-              const who = event.agent ? "Copilot" : event.actorName || event.actorLogin || "Someone";
-              return (
-                <li key={event.id} className="tl-msg">
-                  {event.agent ? (
-                    <span className="avatar sm agent" aria-hidden="true">
-                      <Bot />
-                    </span>
-                  ) : (
-                    <Avatar login={event.actorLogin ?? "?"} name={event.actorName} image={event.actorImage} size="sm" />
-                  )}
-                  <div>
-                    <div className="tl-head">
-                      <strong>{who}</strong>
-                      {event.kind === "sent_back" ? (
-                        <span className="chip chip-coral">
-                          <Undo2 aria-hidden="true" /> Sent back · Round {event.round}
-                        </span>
-                      ) : null}
-                      <span className="when">{ago(event.createdAt)}</span>
-                    </div>
-                    {event.body ? <p className="tl-body">{event.body}</p> : null}
-                  </div>
-                </li>
-              );
-            }
-            if (event.kind === "progress") {
-              const pct = typeof event.data?.percent === "number" ? event.data.percent : null;
-              return (
-                <li key={event.id} className="tl-progress">
-                  <span className="avatar sm agent" aria-hidden="true">
-                    <Bot />
-                  </span>
-                  <div className="tl-progress-card">
-                    <span>{event.body}</span>
-                    {pct != null ? (
-                      <span className="bar" aria-label={`${pct}% done`}>
-                        <span style={{ width: `${pct}%` }} />
-                      </span>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            }
-            if (event.kind === "fix_ready") {
-              const commit = String(event.data?.commit ?? "");
-              const fixRevision = String(event.data?.revisionId ?? "");
-              const current = note.status === "ready" && note.fixRevisionId === fixRevision;
-              return (
-                <li key={event.id} className="tl-fix">
-                  <div className="fix-card">
-                    <div className="fix-head">
-                      <GitCommitHorizontal aria-hidden="true" />
-                      <strong>
-                        Fix ready in <span className="mono">{short(commit)}</span>
-                      </strong>
-                      <span className="when">{ago(event.createdAt)}</span>
-                    </div>
-                    {event.body ? <p className="fix-summary">{event.body}</p> : null}
-                    <div className="fix-frames">
-                      <figure>
-                        <Still
-                          projectId={projectId}
-                          revisionId={note.revision.id}
-                          time={note.cutTime}
-                          title={`Before, at ${timecode(note.cutTime)}`}
-                        />
-                        <figcaption>Before</figcaption>
-                      </figure>
-                      <figure>
-                        <Still
-                          projectId={projectId}
-                          revisionId={fixRevision}
-                          time={note.cutTime}
-                          title={`After, at ${timecode(note.cutTime)}`}
-                        />
-                        <figcaption>After</figcaption>
-                      </figure>
-                    </div>
-                    {current ? (
-                      <>
-                        <div className="fix-actions">
-                          <button className="btn btn-primary btn-sm" onClick={onCheck}>
-                            Check it
-                          </button>
-                          {isAuthor ? (
-                            <button
-                              className="btn btn-outline btn-sm"
-                              onClick={() => setSendBackOpen(true)}
-                            >
-                              Send back
-                            </button>
-                          ) : null}
-                        </div>
-                        {!isAuthor ? (
-                          <p className="fine">Only {author} can resolve this note.</p>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            }
-            const text = eventText(event, note);
-            return text ? (
-              <li key={event.id} className="tl-sys">
-                <span className="tl-dot" aria-hidden="true" />
-                <span>
-                  {text} <span className="when">· {ago(event.createdAt)}</span>
-                </span>
-              </li>
-            ) : null;
-          })}
-        </ol>
-      </div>
-
-      <div className="thread-foot">
-        {sendBackOpen && isAuthor && note.status === "ready" ? (
+          </div>
+          {lastFix ? (
+            <div className="sb-fix">
+              <span className="sb-fix-icon" aria-hidden="true">
+                <Sparkles />
+              </span>
+              <span className="sb-fix-text">
+                <strong>
+                  {lastFix.agent ? "Copilot" : worker} {lowerFirst(lastFix.body || "pushed a fix")}
+                </strong>
+                <span>Fix ready in {short(String(lastFix.data?.commit ?? note.fixCommit))}</span>
+              </span>
+              <span className="when">{ago(lastFix.createdAt)}</span>
+            </div>
+          ) : null}
           <SendBack
             note={note}
             members={members}
@@ -908,14 +1049,179 @@ export function Thread({
                 setSendBackOpen(false);
             }}
           />
-        ) : (
-          <>
+        </div>
+      ) : (
+        <>
+          <div className="thread-scroll" ref={scroller}>
+            <div className="thread-frame">
+              <Still
+                projectId={projectId}
+                revisionId={note.revision.id}
+                time={note.cutTime}
+                title={`Frame ${note.frame} of ${short(note.revision.sha)}`}
+              />
+              <button
+                className="frame-tag"
+                onClick={() => onSeek(note.cutTime)}
+                aria-label={`Go to ${timecode(note.cutTime)}, frame ${note.frame}`}
+              >
+                {timecode(note.cutTime)} <span aria-hidden="true">·</span> frame {note.frame}{" "}
+                <span aria-hidden="true">·</span> {sceneName(note.scene)}
+              </button>
+              <span className="frame-pin" aria-hidden="true">
+                <Pin />
+              </span>
+            </div>
+            <ol className="tl" aria-label="Thread">
+              <li className="tl-msg">
+                <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="xl" />
+                <div className="tl-card">
+                  <div className="tl-head">
+                    <strong>{firstName(note.author)}</strong>
+                    <span className="when">{ago(note.createdAt)}</span>
+                  </div>
+                  <p className="tl-body lg">{note.body}</p>
+                </div>
+              </li>
+              {activity.map((event) => {
+                if (event.kind === "reply" || event.kind === "sent_back") {
+                  const who = event.agent ? "Copilot" : event.actorName || event.actorLogin || "Someone";
+                  return (
+                    <li key={event.id} className="tl-msg">
+                      {event.agent ? (
+                        <span className="avatar xl bot" aria-hidden="true">
+                          <BotFace />
+                        </span>
+                      ) : (
+                        <Avatar
+                          login={event.actorLogin ?? "?"}
+                          name={event.actorName}
+                          image={event.actorImage}
+                          size="xl"
+                        />
+                      )}
+                      <div className="tl-card">
+                        <div className="tl-head">
+                          <strong>{who}</strong>
+                          {event.kind === "sent_back" ? (
+                            <span className="chip chip-coral">
+                              <Undo2 aria-hidden="true" /> Sent back · Round {event.round}
+                            </span>
+                          ) : null}
+                          <span className="when">{ago(event.createdAt)}</span>
+                        </div>
+                        {event.body ? <p className="tl-body">{event.body}</p> : null}
+                      </div>
+                    </li>
+                  );
+                }
+                if (event.kind === "progress") {
+                  const pct = typeof event.data?.percent === "number" ? event.data.percent : null;
+                  return (
+                    <li key={event.id} className="tl-msg">
+                      <span className="avatar xl bot solid" aria-hidden="true">
+                        <BotFace />
+                      </span>
+                      <div className="tl-card">
+                        <div className="tl-head">
+                          <strong>{event.agent ? "Copilot" : event.actorName || "Someone"}</strong>
+                        </div>
+                        <p className="tl-body muted">{event.body}</p>
+                        {pct != null ? (
+                          <span
+                            className="bar lg"
+                            role="progressbar"
+                            aria-label="Progress"
+                            aria-valuenow={pct}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                          >
+                            <span style={{ width: `${pct}%` }} />
+                          </span>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                }
+                if (event.kind === "fix_ready") {
+                  const commit = String(event.data?.commit ?? "");
+                  const fixRevision = String(event.data?.revisionId ?? "");
+                  const current = note.status === "ready" && note.fixRevisionId === fixRevision;
+                  return (
+                    <li key={event.id} className="tl-fix">
+                      <div className="fix-card">
+                        <span className="fix-icon" aria-hidden="true">
+                          <CodeXml />
+                        </span>
+                        <div className="fix-main">
+                          <div className="fix-head">
+                            <strong>Fix ready in {short(commit)}</strong>
+                            <span className="when">{ago(event.createdAt)}</span>
+                          </div>
+                          {event.body ? <p className="fix-summary">{event.body}</p> : null}
+                          <div className="fix-frames">
+                            <figure>
+                              <Still
+                                projectId={projectId}
+                                revisionId={note.revision.id}
+                                time={note.cutTime}
+                                title={`Before, at ${timecode(note.cutTime)}`}
+                              />
+                              <figcaption>Before</figcaption>
+                            </figure>
+                            <figure>
+                              <Still
+                                projectId={projectId}
+                                revisionId={fixRevision}
+                                time={note.cutTime}
+                                title={`After, at ${timecode(note.cutTime)}`}
+                              />
+                              <figcaption>After</figcaption>
+                            </figure>
+                          </div>
+                          {current ? (
+                            <>
+                              <div className="fix-actions">
+                                {onCheck ? (
+                                  <button className="btn btn-primary btn-lg" onClick={onCheck}>
+                                    Check it
+                                  </button>
+                                ) : null}
+                                {isAuthor ? (
+                                  <button className="btn btn-outline btn-lg" onClick={() => setSendBackOpen(true)}>
+                                    Send back
+                                  </button>
+                                ) : null}
+                              </div>
+                              {!isAuthor ? (
+                                <p className="fine">Only {firstName(note.author)} can resolve this note.</p>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                }
+                const text = eventText(event, note);
+                return text ? (
+                  <li key={event.id} className="tl-sys">
+                    <span className="sys-icon" aria-hidden="true">
+                      {sysIcon(event.kind)}
+                    </span>
+                    <span>
+                      {text} <span className="when">· {ago(event.createdAt)}</span>
+                    </span>
+                  </li>
+                ) : null;
+              })}
+            </ol>
+          </div>
+          <div className="thread-foot">
             {note.status === "open" || note.status === "assigned" ? (
               <div className="thread-actions">
                 <span className="muted">
-                  {note.status === "open"
-                    ? "Nobody has this yet."
-                    : `Waiting for ${note.assignee?.name ?? "someone"}.`}
+                  {note.status === "open" ? "Nobody has this yet." : `Waiting for ${worker}.`}
                 </span>
                 <AssignMenu
                   members={members}
@@ -939,27 +1245,27 @@ export function Thread({
               </label>
               <input
                 id={`reply-${note.id}`}
-                className="input"
-                placeholder="Reply"
+                className="composer-input"
+                placeholder={`Reply to ${firstName(note.author)}`}
                 value={reply}
                 maxLength={4000}
                 onChange={(event) => setReply(event.target.value)}
               />
-              <button
-                className="send-btn"
-                type="submit"
-                aria-label="Send reply"
-                disabled={busy || !reply.trim()}
-              >
+              <button className="send-btn" type="submit" aria-label="Send reply" disabled={busy || !reply.trim()}>
                 <Send aria-hidden="true" />
               </button>
             </form>
-          </>
-        )}
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
+
+const lowerFirst = (text: string) => {
+  const trimmed = text.trim().replace(/\.$/, "");
+  return trimmed.charAt(0).toLowerCase() + trimmed.slice(1);
+};
 
 function FixReadyForm({
   latestSha,
@@ -983,9 +1289,9 @@ function FixReadyForm({
       <strong>You&apos;re on this. Pushed a fix?</strong>
       <div className="fix-form-row">
         <input
-          className="input mono"
+          className="input"
           aria-label="Commit"
-          placeholder="Commit sha"
+          placeholder="Commit"
           value={commit}
           onChange={(event) => setCommit(event.target.value)}
         />
@@ -1020,29 +1326,38 @@ function SendBack({
   onCancel: () => void;
   onSend: (target: Target, body: string) => void;
 }) {
-  const options: { key: string; target: Target; text: string; icon: ReactNode }[] = [
-    { key: "agent", target: { to: "agent" }, text: "Send back to Copilot", icon: <Bot aria-hidden="true" /> },
-    ...members
-      .filter((member) => member.id !== meId)
-      .map((member) => ({
-        key: member.id,
-        target: { to: "user" as const, userId: member.id },
-        text: `Give to ${label(member)}`,
-        icon: <UserRound aria-hidden="true" />,
-      })),
-    { key: "me", target: { to: "me" }, text: "Take it myself", icon: <Hand aria-hidden="true" /> },
-  ];
-  const lastWorker =
-    note.assignee?.kind === "agent" ? "agent" : (note.assignee?.id ?? "agent");
-  const [pick, setPick] = useState(
-    options.some((option) => option.key === lastWorker) ? lastWorker : "agent",
+  const people = members.filter((member) => member.id !== meId);
+  const lastWorker = note.assignee?.kind === "agent" ? "agent" : (note.assignee?.id ?? "agent");
+  const [personId, setPersonId] = useState(
+    people.find((member) => member.id === lastWorker)?.id ?? people[0]?.id ?? "",
   );
+  const person = people.find((member) => member.id === personId);
+  const options: { key: string; target: Target; text: string; icon?: ReactNode }[] = [
+    { key: "agent", target: { to: "agent" }, text: "Send back to Copilot", icon: <Send aria-hidden="true" /> },
+    ...(person
+      ? [
+          {
+            key: "person",
+            target: { to: "user" as const, userId: person.id },
+            text: `Give to ${firstName(person)}`,
+          },
+        ]
+      : []),
+    { key: "me", target: { to: "me" }, text: "Take it myself" },
+  ];
+  const [pick, setPick] = useState(lastWorker === "agent" || !person ? "agent" : "person");
+  const personMenu = useMenu();
   const [body, setBody] = useState("");
   const chosen = options.find((option) => option.key === pick) ?? options[0];
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+    formRef.current?.scrollIntoView({ block: "end" });
+  }, []);
   return (
     <form
+      ref={formRef}
       className="send-back"
       aria-label="Send back"
       onSubmit={(event) => {
@@ -1050,49 +1365,97 @@ function SendBack({
         if (body.trim()) onSend(chosen.target, body);
       }}
     >
-      <div className="send-back-head">
-        <strong>What&apos;s still not right?</strong>
-        <span className="chip chip-coral">Round {note.round + 1}</span>
-        <span className="grow" />
-        <button type="button" className="icon-btn sm" aria-label="Cancel" onClick={onCancel}>
-          <X aria-hidden="true" />
-        </button>
-      </div>
-      <textarea
-        ref={ref}
-        className="textarea"
-        aria-label="What's still not right"
-        placeholder="The title still lands late…"
-        rows={3}
-        value={body}
-        maxLength={4000}
-        onChange={(event) => setBody(event.target.value)}
-      />
-      <div className="choice" role="radiogroup" aria-label="Who fixes it">
-        {options.map((option) => (
-          <button
-            type="button"
-            key={option.key}
-            role="radio"
-            aria-checked={pick === option.key}
-            className="choice-item"
-            onClick={() => setPick(option.key)}
-          >
-            {option.icon}
-            {option.text}
+      <div className="sb-form">
+        <div className="sb-head">
+          <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="xl" />
+          <strong>{firstName(note.author)}</strong>
+          <span className="when">now</span>
+          <span className="grow" />
+          <button type="button" className="icon-btn sm" aria-label="Cancel" onClick={onCancel}>
+            <X aria-hidden="true" />
           </button>
-        ))}
-      </div>
-      {chosen.target.to === "agent" ? (
-        <p className="fine">Copilot will see your reply and the frame.</p>
-      ) : null}
-      <div className="send-back-foot">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
-          Cancel
+        </div>
+        <textarea
+          ref={ref}
+          className="textarea"
+          aria-label="What's still not right"
+          placeholder="What's still not right?"
+          rows={3}
+          value={body}
+          maxLength={4000}
+          onChange={(event) => setBody(event.target.value)}
+        />
+        <div className="choice" role="radiogroup" aria-label="Who fixes it">
+          {options.map((option) =>
+            option.key === "person" && people.length > 1 ? (
+              <div className="menu-wrap choice-split" ref={personMenu.wrap} key={option.key}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={pick === option.key}
+                  className="choice-item"
+                  onClick={() => setPick(option.key)}
+                >
+                  {option.text}
+                </button>
+                <button
+                  type="button"
+                  ref={personMenu.button}
+                  aria-label="Choose who"
+                  aria-haspopup="menu"
+                  aria-expanded={personMenu.open}
+                  aria-controls={personMenu.open ? personMenu.menuId : undefined}
+                  className="choice-more"
+                  onClick={() => personMenu.setOpen((value) => !value)}
+                >
+                  <ChevronDown aria-hidden="true" />
+                </button>
+                {personMenu.open ? (
+                  <div className="menu" id={personMenu.menuId} role="menu" aria-label="Give to">
+                    {people.map((member) => (
+                      <button
+                        type="button"
+                        key={member.id}
+                        className="menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setPersonId(member.id);
+                          setPick("person");
+                          personMenu.setOpen(false);
+                        }}
+                      >
+                        <Avatar login={member.login} name={member.name} image={member.image} size="sm" />
+                        {firstName(member)}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <button
+                type="button"
+                key={option.key}
+                role="radio"
+                aria-checked={pick === option.key}
+                className="choice-item"
+                onClick={() => setPick(option.key)}
+              >
+                {pick === option.key ? option.icon : null}
+                {option.text}
+              </button>
+            ),
+          )}
+        </div>
+        <button className="btn btn-primary btn-block btn-lg" disabled={busy || !body.trim()}>
+          Send back
         </button>
-        <button className="btn btn-coral btn-sm" disabled={busy || !body.trim()}>
-          <Undo2 aria-hidden="true" /> Send back
-        </button>
+        <p className="fine center">
+          {chosen.target.to === "agent"
+            ? "Copilot will see your reply and the frame."
+            : chosen.target.to === "me"
+              ? "It comes back to you as round " + (note.round + 1) + "."
+              : `${chosen.text.replace(/^Give to /, "")} will see your reply and the frame.`}
+        </p>
       </div>
     </form>
   );
@@ -1124,10 +1487,13 @@ export function CheckView({
   const [mode, setMode] = useState<CompareMode>("side");
   const [swipe, setSwipe] = useState(50);
   const [showAfter, setShowAfter] = useState(true);
+  const [playing, setPlaying] = useState(true);
+  const [clock, setClock] = useState({ time: note.cutTime, total: 0 });
   const beforeUrl = usePreviewLink(projectId, note.revision.id);
   const afterUrl = usePreviewLink(projectId, note.fixRevisionId);
   const before = useRef<HTMLIFrameElement>(null);
   const after = useRef<HTMLIFrameElement>(null);
+  const playingRef = useRef(true);
   const channels = useMemo(
     () => ({
       before: crypto.randomUUID().replaceAll("-", ""),
@@ -1137,38 +1503,41 @@ export function CheckView({
   );
   const { start, end } = loopWindow(note.cutTime);
 
-  useEffect(() => {
-    const frames = { before, after } as const;
-    const post = (which: "before" | "after", type: string, detail = {}) => {
-      const frame = frames[which].current;
+  const post = useCallback(
+    (which: "before" | "after", type: string, detail = {}) => {
+      const frame = (which === "before" ? before : after).current;
       if (!frame?.contentWindow || !frame.src) return;
-      frame.contentWindow.postMessage(
-        { channel: channels[which], type, ...detail },
-        new URL(frame.src).origin,
-      );
-    };
+      frame.contentWindow.postMessage({ channel: channels[which], type, ...detail }, new URL(frame.src).origin);
+    },
+    [channels],
+  );
+
+  useEffect(() => {
     const restart = () => {
       for (const which of ["before", "after"] as const) {
         post(which, "studio:seek", { time: start });
-        post(which, "studio:play");
+        if (playingRef.current) post(which, "studio:play");
       }
     };
     function onMessage(event: MessageEvent) {
       if (event.data?.source !== "promo-film-preview") return;
-      const which = event.data.channel === channels.before ? "before" : event.data.channel === channels.after ? "after" : null;
-      if (!which || event.source !== frames[which].current?.contentWindow) return;
+      const which =
+        event.data.channel === channels.before ? "before" : event.data.channel === channels.after ? "after" : null;
+      const frame = which === "before" ? before : which === "after" ? after : null;
+      if (!which || !frame || event.source !== frame.current?.contentWindow) return;
       if (event.data.type === "ready") {
         post(which, "studio:seek", { time: start });
-        post(which, "studio:play");
+        if (playingRef.current) post(which, "studio:play");
       }
       if (which === "before" && event.data.type === "state" && event.data.state) {
-        const { time, playing } = event.data.state as { time: number; playing: boolean };
-        if (time >= end || (!playing && time >= end - 0.05)) restart();
+        const { time, playing: on, total } = event.data.state as { time: number; playing: boolean; total: number };
+        setClock({ time, total });
+        if (playingRef.current && (time >= end || (!on && time >= end - 0.05))) restart();
       }
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [channels, end, start]);
+  }, [channels, end, post, start]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1181,6 +1550,13 @@ export function CheckView({
     return () => window.removeEventListener("keydown", onKey);
   }, [mode, onClose]);
 
+  const togglePlay = () => {
+    const next = !playingRef.current;
+    playingRef.current = next;
+    setPlaying(next);
+    for (const which of ["before", "after"] as const) post(which, next ? "studio:play" : "studio:pause");
+  };
+
   const frame = (which: "before" | "after", url: string) =>
     url ? (
       <iframe
@@ -1192,59 +1568,68 @@ export function CheckView({
         tabIndex={-1}
       />
     ) : null;
+  const total = Math.max(clock.total, end);
+  // The track zooms in around the loop so its two ends never crowd together.
+  const span = end - start;
+  const viewStart = Math.max(0, start - span * 1.4);
+  const viewEnd = Math.min(total, end + span * 2.4);
+  const pos = (time: number) =>
+    `${Math.min(100, Math.max(0, ((time - viewStart) / Math.max(0.001, viewEnd - viewStart)) * 100))}%`;
+  const loopText = `${clockText(Math.floor(start))} – ${clockText(Math.ceil(end))}`;
 
   return (
     <section className="check" aria-label="Check the fix">
-      <div className="check-bar">
-        <div className="check-title">
-          <strong>Check the fix</strong>
-          <span className="mono">
-            {short(note.revision.sha)} → {short(note.fixCommit)}
-          </span>
-        </div>
-        <div className="segmented on-dark" role="group" aria-label="Compare">
-          {(
-            [
-              ["side", "Side by side", <Columns2 key="i" aria-hidden="true" />],
-              ["swipe", "Swipe", <SplitSquareHorizontal key="i" aria-hidden="true" />],
-              ["flip", "Flip", <Repeat key="i" aria-hidden="true" />],
-            ] as const
-          ).map(([key, text, icon]) => (
-            <button
-              key={key}
-              type="button"
-              aria-label={text}
-              aria-pressed={mode === key}
-              onClick={() => setMode(key)}
-            >
-              {icon}
-              <span className="hide-sm" aria-hidden="true">{text}</span>
-            </button>
-          ))}
-        </div>
-        <button className="icon-btn on-dark" aria-label="Close check" onClick={onClose}>
+      <div className="check-banner">
+        <span className="cb-icon" aria-hidden="true">
+          <MessageSquare />
+        </span>
+        <strong>
+          Checking {firstName({ name: authorName })}&apos;s note: {note.body}
+        </strong>
+        <button className="icon-btn" aria-label="Close check" onClick={onClose}>
           <X aria-hidden="true" />
         </button>
       </div>
+      <div className="check-modes" role="group" aria-label="Compare">
+        {(
+          [
+            ["side", "Side by side"],
+            ["swipe", "Swipe"],
+            ["flip", "Flip"],
+          ] as const
+        ).map(([key, text]) => (
+          <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(key)}>
+            {text}
+          </button>
+        ))}
+      </div>
+      <div className="check-box">
       <div className={`check-stage mode-${mode}`}>
-        <div
-          className="check-pane before"
-          hidden={mode === "flip" && showAfter}
-        >
-          {frame("before", beforeUrl)}
+        <div className="check-pane before" hidden={mode === "flip" && showAfter}>
           <span className="pane-tag">Before · {short(note.revision.sha)}</span>
+          <div className="pane-frame">
+            {frame("before", beforeUrl)}
+            <span className="pane-time">{timecode(note.cutTime)}</span>
+          </div>
         </div>
         <div
           className="check-pane after"
           hidden={mode === "flip" && !showAfter}
           style={mode === "swipe" ? { clipPath: `inset(0 0 0 ${swipe}%)` } : undefined}
         >
-          {frame("after", afterUrl)}
-          <span className="pane-tag coral">After · {short(note.fixCommit)}</span>
+          <span className="pane-tag">After · {short(note.fixCommit)}</span>
+          <div className="pane-frame">
+            {frame("after", afterUrl)}
+            <span className="pane-time">{timecode(note.cutTime)}</span>
+          </div>
         </div>
         {mode === "swipe" ? (
           <>
-            <span className="swipe-line" style={{ left: `${swipe}%` }} aria-hidden="true" />
+            <span className="swipe-line" style={{ left: `${swipe}%` }} aria-hidden="true">
+              <span className="swipe-grip">
+                <ChevronsLeftRight />
+              </span>
+            </span>
             <input
               className="swipe-range"
               type="range"
@@ -1256,32 +1641,53 @@ export function CheckView({
             />
           </>
         ) : null}
-      </div>
-      <div className="check-foot">
-        <span className="chip chip-dark mono">
-          <Repeat aria-hidden="true" /> {timecode(start)} – {timecode(end)}
-        </span>
         {mode === "flip" ? (
-          <button className="btn btn-outline btn-sm on-dark" onClick={() => setShowAfter((value) => !value)}>
+          <button className="flip-toggle" onClick={() => setShowAfter((value) => !value)}>
             Showing {showAfter ? "after" : "before"} · Flip <kbd>F</kbd>
           </button>
         ) : null}
-        <p className="check-note">{note.body}</p>
-        <span className="grow" />
+      </div>
+      <div className="check-foot">
+        <button className="loop-play" aria-label={playing ? "Pause" : "Play"} onClick={togglePlay}>
+          {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+        </button>
+        <span className="loop-chip">
+          <span>Loop</span> {loopText}
+        </span>
+        <div className="loop-track" aria-hidden="true">
+          <span className="loop-range" style={{ left: pos(start), width: `calc(${pos(end)} - ${pos(start)})` }} />
+          <span className="loop-dot" style={{ left: pos(start) }} />
+          <span className="loop-dot" style={{ left: pos(end) }} />
+          <span className="loop-head" style={{ left: pos(clock.time) }} />
+          <span className="loop-label" style={{ left: pos(start) }}>
+            {timecode(start)}
+          </span>
+          <span className="loop-label" style={{ left: pos(end) }}>
+            {timecode(end)}
+          </span>
+        </div>
+      </div>
+      </div>
+      <div className="check-decide">
         {isAuthor ? (
           <>
-            <button className="btn btn-outline btn-sm on-dark" onClick={onSendBack}>
-              Still not right…
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={onResolve}>
-              <Check aria-hidden="true" /> Looks good, resolve
+            <button className="btn btn-primary btn-lg" onClick={onResolve}>
+              Looks good, resolve
               {queueLeft ? <span className="sr-only">, {queueLeft} more to check</span> : null}
+            </button>
+            <button className="btn btn-outline btn-lg" onClick={onSendBack}>
+              Still not right…
             </button>
           </>
         ) : (
-          <span className="fine on-dark">Only {authorName} can resolve this note.</span>
+          <span className="fine">Only {firstName({ name: authorName })} can resolve this note.</span>
         )}
       </div>
     </section>
   );
 }
+
+const clockText = (seconds: number) => {
+  const safe = Math.max(0, Math.round(seconds));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
+};

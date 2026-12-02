@@ -1,4 +1,4 @@
-import { Clapperboard } from "lucide-react";
+import { BrandMark } from "@/components/ui";
 import Link from "next/link";
 import { signOut } from "@/auth";
 
@@ -14,10 +14,8 @@ export default function SignOutPage() {
         }}
       >
         <span className="brand wordmark">
-          <span className="brand-mark" aria-hidden="true">
-            <Clapperboard />
-          </span>
-          Promo Film Studio
+          <BrandMark />
+          Promo Studio
         </span>
         <h1 id="signout-title" className="wordmark">
           Sign out?

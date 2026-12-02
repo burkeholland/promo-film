@@ -13,7 +13,6 @@ import {
 } from "react";
 import {
   Check,
-  Clapperboard,
   Copy,
   KeyRound,
   LogOut,
@@ -79,7 +78,7 @@ export function Avatar({
   login: string;
   name?: string | null;
   image?: string | null;
-  size?: "sm";
+  size?: "sm" | "md" | "lg" | "xl";
   /** Gives the avatar its own accessible name, for avatars that stand alone (presence). */
   title?: string;
 }) {
@@ -107,27 +106,49 @@ export function Avatar({
   );
 }
 
+/** Two overlapping petals: ocean over coral. */
+export function BrandMark({ className = "brand-mark" }: { className?: string }) {
+  const blue =
+    "M6 14h9c6.1 0 11 4.9 11 11v8c0 6.6-5.4 12-12 12H6c-3.3 0-6-2.7-6-6V20c0-3.3 2.7-6 6-6Z";
+  const coral =
+    "M28 1h8c4.4 0 8 3.6 8 8v18c0 3.3-2.7 6-6 6h-8c-6.6 0-12-5.4-12-12v-8c0-6.6 4.5-12 10-12Z";
+  return (
+    <svg className={className} viewBox="0 0 44 45" aria-hidden="true">
+      <defs>
+        <linearGradient id="brand-blue" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#3f89e8" />
+          <stop offset="1" stopColor="#1c63cc" />
+        </linearGradient>
+        <linearGradient id="brand-coral" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#ff8463" />
+          <stop offset="1" stopColor="#f86c4b" />
+        </linearGradient>
+        <clipPath id="brand-clip">
+          <path d={coral} />
+        </clipPath>
+      </defs>
+      <path d={coral} fill="url(#brand-coral)" />
+      <path d={blue} fill="url(#brand-blue)" />
+      <path d={blue} fill="#0b4fb3" clipPath="url(#brand-clip)" />
+    </svg>
+  );
+}
+
 export function Brand() {
   return (
-    <Link
-      className="brand wordmark"
-      href="/"
-      aria-label="Promo Film Studio home"
-    >
-      <span className="brand-mark" aria-hidden="true">
-        <Clapperboard />
-      </span>
-      <span className="hide-sm">Promo Film Studio</span>
+    <Link className="brand wordmark" href="/" aria-label="Promo Studio home">
+      <BrandMark />
+      <span className="hide-sm">Promo Studio</span>
     </Link>
   );
 }
 
-export function AccountMenu({ user }: { user: User }) {
+/** Open state plus the keyboard and outside-click handling every popup menu shares. */
+export function useMenu() {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-  const login = user.login ?? "you";
 
   useEffect(() => {
     if (!open) return;
@@ -171,6 +192,22 @@ export function AccountMenu({ user }: { user: User }) {
     };
   }, [open]);
 
+  return { open, setOpen, wrap, button, menuId };
+}
+
+export function AccountMenu({
+  user,
+  title,
+  extra,
+}: {
+  user: User;
+  title?: string;
+  /** More items at the top of the menu, such as a project's own actions. */
+  extra?: (close: () => void) => ReactNode;
+}) {
+  const { open, setOpen, wrap, button, menuId } = useMenu();
+  const login = user.login ?? "you";
+
   return (
     <div className="menu-wrap" ref={wrap}>
       <button
@@ -182,7 +219,13 @@ export function AccountMenu({ user }: { user: User }) {
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((value) => !value)}
       >
-        <Avatar login={login} name={user.name} image={user.image} />
+        <Avatar
+          login={login}
+          name={user.name}
+          image={user.image}
+          size={title ? "lg" : undefined}
+          title={title}
+        />
       </button>
       {open ? (
         <div className="menu" id={menuId} role="menu" aria-label="Account">
@@ -190,6 +233,12 @@ export function AccountMenu({ user }: { user: User }) {
             <strong>{user.name || login}</strong>
             <span>@{login}</span>
           </div>
+          {extra ? (
+            <>
+              {extra(() => setOpen(false))}
+              <div className="menu-sep" role="separator" />
+            </>
+          ) : null}
           <Link className="menu-item" role="menuitem" href="/settings">
             <KeyRound aria-hidden="true" /> Agent keys
           </Link>

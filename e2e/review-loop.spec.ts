@@ -31,6 +31,16 @@ async function expectAccessible(page: Page, label: string) {
   expect(serious.map((item) => `${label}: ${item.id} ${item.nodes.map((node) => node.target).join(", ")}`)).toEqual([]);
 }
 
+/** Opens an account menu item, retrying while the page is still hydrating. */
+async function accountItem(page: Page, login: string, name: string) {
+  await expect(async () => {
+    const item = page.getByRole("menuitem", { name });
+    if (!(await item.isVisible())) await page.getByRole("button", { name: `Account: ${login}` }).click();
+    await expect(item).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await page.getByRole("menuitem", { name }).click();
+}
+
 async function createLiveProject(page: Page) {
   await expectAccessible(page, "home");
   await page.getByRole("button", { name: "New project" }).first().click();
@@ -114,18 +124,19 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   });
   const projectId = await createLiveProject(owner.page);
 
-  // The owner invites the reviewer from the People panel.
-  await owner.page.getByRole("tab", { name: /People/ }).click();
+  // The owner invites the reviewer from the People dialog in the account menu.
+  await accountItem(owner.page, "burke", "People");
   await owner.page.getByLabel("GitHub login").fill("katie");
   await owner.page.getByRole("button", { name: "Add" }).click();
   await expect(owner.page.getByText("Added katie as a reviewer")).toBeVisible();
   await expect(owner.page.getByText("@katie")).toBeVisible();
-  await owner.page.getByRole("tab", { name: /Notes/ }).click();
+  await owner.page.keyboard.press("Escape");
+  await expect(owner.page.getByRole("dialog", { name: "People" })).toBeHidden();
   await reviewer.page.goto(`/projects/${projectId}`);
 
   const preview = owner.page.locator('iframe[title="MCP launch film live preview"]');
   await expect(preview).toBeVisible();
-  await expect(owner.page.getByText(/frame 0/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(owner.page.locator(".frame-chip")).toContainText(/frame 0/, { timeout: 30_000 });
   const previewSource = new URL((await preview.getAttribute("src"))!);
   const routedPreview = await owner.context.request.get(
     `http://127.0.0.1:3102${previewSource.pathname}${previewSource.search}`,
@@ -173,7 +184,7 @@ test("two users review a live film and an MCP agent resolves the note", async ({
     api.seek(2.5);
   });
   await expect(owner.page.locator(".frame-chip")).toContainText("frame 75", { timeout: 20_000 });
-  await expect(owner.page.locator(".review-strip")).toContainText("demo");
+  await expect(owner.page.locator(".review-strip")).toContainText(/demo/i);
   await owner.page.getByLabel("Add a note at this frame").fill("The title should land sooner.");
   await owner.page.getByRole("button", { name: "Pin note" }).click();
   await expect(owner.page.getByText("The title should land sooner.")).toBeVisible();
@@ -194,8 +205,8 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   expect(pinned).toMatchObject({ frame: 75, scene: "demo" });
   expect(pinned.cutTime).toBeCloseTo(2.5, 2);
   expect(pinned.sceneTime).toBeCloseTo(2.5, 2);
-  // The owner connects an agent from the workspace and copies its MCP config.
-  await owner.page.getByRole("button", { name: "Connect agent" }).click();
+  // The owner connects an agent from the account menu and copies its MCP config.
+  await accountItem(owner.page, "burke", "Connect agent");
   const connect = owner.page.getByRole("dialog", { name: "Connect an AI agent" });
   await expect(connect).toBeVisible();
   await expectAccessible(owner.page, "connect agent dialog");
@@ -316,7 +327,7 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   expect(cookieLeak).toBe("");
 
   await owner.page.reload();
-  await owner.page.getByRole("tab", { name: /Cuts/ }).click();
+  await owner.page.getByRole("button", { name: /^MP4/ }).click();
   await owner.page.getByTestId("play-milestone").click();
   const video = owner.page.getByTestId("milestone-video");
   await expect(video).toBeVisible();
@@ -370,4 +381,130 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   await agent.close();
   await owner.context.close();
   await reviewer.context.close();
+});
+
+test("a note goes round the lifecycle: assign, take it, fix ready, check, send back, resolve", async ({ browser }) => {
+  const owner = await signIn(browser, "sara");
+  const { page } = owner;
+  // The reviewer has signed in once, so the owner can add her.
+  await (await signIn(browser, "katie")).context.close();
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await page.getByLabel("Project name").fill("Lifecycle film");
+  await page.getByLabel("Owner").fill("github");
+  await page.getByLabel("Repository").fill("promo-film");
+  await page.getByLabel("Branch").fill("main");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(/\/projects\/proj_/);
+  const projectId = page.url().split("/").pop()!;
+  await accountItem(page, "sara", "People");
+  await page.getByLabel("GitHub login").fill("katie");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByText("Added katie as a reviewer")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const film = page.locator('iframe[title="Lifecycle film live preview"]').contentFrame();
+  const pin = async (time: number, body: string) => {
+    await expect(async () => {
+      await film.locator("body").evaluate((_, t) => {
+        const api = (window as unknown as { __preview: { seek(t: number): void; play(on: boolean): void } }).__preview;
+        api.play(false);
+        api.seek(t);
+      }, time);
+      await expect(page.locator(".frame-chip")).toContainText(`frame ${Math.round(time * 30)}`, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    await page.getByLabel("Add a note at this frame").fill(body);
+    await page.getByRole("button", { name: "Pin note" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(body) })).toBeVisible();
+  };
+  await pin(2.5, "The cursor jumps too early.");
+  await pin(1, "The title needs more room.");
+  const noteOf = async (body: string) => {
+    const { notes } = await (await owner.context.request.get(`/api/projects/${projectId}/notes`)).json();
+    return (notes as Array<{ id: string; body: string; status: string; round: number; assignee: { kind: string } | null }>).find(
+      (note) => note.body === body,
+    )!;
+  };
+
+  // Open the first note's thread, reply, and hand it to Copilot.
+  await page.getByRole("button", { name: /The cursor jumps too early/ }).click();
+  await page.getByLabel("Reply", { exact: true }).fill("It lands before the field is ready.");
+  await page.getByRole("button", { name: "Send reply" }).click();
+  await expect(page.getByText("It lands before the field is ready.")).toBeVisible();
+  await page.getByRole("button", { name: "Assign", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Copilot/ }).click();
+  await expect(page.getByText("Waiting for Copilot.")).toBeVisible();
+  await page.getByRole("button", { name: "All notes" }).click();
+
+  // Take the second note from the inbox.
+  await page.getByRole("button", { name: /2 notes/ }).click();
+  await expect(page.getByRole("heading", { name: "Notes inbox" })).toBeVisible();
+  await expectAccessible(page, "notes inbox");
+  const card = page.locator(".ic").filter({ hasText: "The title needs more room." });
+  await card.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("menuitem", { name: "Me", exact: true }).click();
+  await expect.poll(async () => (await noteOf("The title needs more room.")).status).toBe("in_progress");
+  await page.getByRole("button", { name: /2 notes/ }).click();
+
+  // The agent connects, claims the note, reports progress and pushes a fix.
+  await accountItem(page, "sara", "Connect agent");
+  const connect = page.getByRole("dialog", { name: "Connect an AI agent" });
+  await connect.getByRole("button", { name: "Create key" }).click();
+  const config = JSON.parse(await connect.getByLabel("MCP config", { exact: true }).innerText());
+  const token = (config.mcpServers["promo-studio"].headers.Authorization as string).replace(/^Bearer /, "");
+  await page.keyboard.press("Escape");
+  const noteId = (await noteOf("The cursor jumps too early.")).id;
+  await callMcp(token, "claim_note", { projectId, noteId });
+  await callMcp(token, "post_progress", { projectId, noteId, message: "Editing the demo scene", percent: 40 });
+  await expect(page.getByText("Editing the demo scene")).toBeVisible({ timeout: 20_000 });
+  await callMcp(token, "mark_fix_ready", {
+    projectId,
+    noteId,
+    commit: "2222222222222222222222222222222222222222",
+    summary: "Moved the click 6 frames later",
+  });
+
+  // The new-version toast leads straight into the check.
+  const toast = page.locator(".fix-toast");
+  await expect(toast).toContainText("2222222", { timeout: 20_000 });
+  await expect(toast.getByRole("button", { name: "Load new version" })).toBeVisible();
+  await page.getByRole("button", { name: "Check all 1" }).click();
+  const check = page.getByRole("region", { name: "Check the fix" });
+  await expect(check).toContainText("Before");
+  await expect(check.getByRole("button", { name: "Side by side" })).toHaveAttribute("aria-pressed", "true");
+  await expect(check.locator(".check-pane.after")).toBeVisible();
+  await check.getByRole("button", { name: "Swipe" }).click();
+  await check.getByLabel("Swipe between before and after").fill("30");
+  await expect(check.locator(".check-pane.after")).toHaveAttribute("style", /inset\(0(px)? 0(px)? 0(px)? 30%\)/);
+  await check.getByRole("button", { name: "Flip" }).click();
+  await expect(check.locator(".check-pane.before")).toBeHidden();
+  await check.getByRole("button", { name: /Showing after/ }).click();
+  await expect(check.locator(".check-pane.before")).toBeVisible();
+  await expect(check.locator(".check-pane.after")).toBeHidden();
+  await expectAccessible(page, "check the fix");
+
+  // Round 2: send it back to Copilot.
+  await check.getByRole("button", { name: /Still not right/ }).click();
+  const sendBack = page.getByRole("form", { name: "Send back" });
+  await sendBack.getByLabel("What's still not right").fill("Better, but slow it down a little.");
+  await expect(sendBack.getByRole("radio", { name: "Send back to Copilot" })).toHaveAttribute("aria-checked", "true");
+  await sendBack.getByRole("button", { name: "Send back", exact: true }).click();
+  await expect.poll(async () => {
+    const note = await noteOf("The cursor jumps too early.");
+    return [note.round, note.assignee?.kind];
+  }).toEqual([2, "agent"]);
+
+  await callMcp(token, "claim_note", { projectId, noteId });
+  await callMcp(token, "mark_fix_ready", {
+    projectId,
+    noteId,
+    commit: "5555555555555555555555555555555555555555",
+    summary: "Slowed the pointer down",
+  });
+  await expect(toast).toContainText("5555555", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Check all 1" }).click();
+  await check.getByRole("button", { name: /Looks good, resolve/ }).click();
+  await expect.poll(async () => (await noteOf("The cursor jumps too early.")).status).toBe("done");
+  await expect(page.getByRole("button", { name: /The cursor jumps too early/ })).toBeHidden();
+
+  await owner.context.close();
 });

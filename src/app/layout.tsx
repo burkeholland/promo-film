@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Promo Film Studio",
+  title: "Promo Studio",
   description: "Review promo films frame by frame with your team and your agents.",
 };
 

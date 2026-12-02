@@ -47,7 +47,7 @@ function developmentProvider() {
           id: crypto.randomUUID(),
           githubId,
           login,
-          name: login,
+          name: login.charAt(0).toUpperCase() + login.slice(1),
           email: `${login}@dev.local`,
           image: `https://avatars.githubusercontent.com/${login}`,
         })

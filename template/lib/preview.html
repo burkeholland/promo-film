@@ -823,7 +823,8 @@ const R = {
 const CAPTION = 36; // the height of the line of words under the picture
 function layoutStage() {
   const box = $('stagebox');
-  const width = Math.max(160, Math.floor(Math.min(box.clientWidth, (box.clientHeight - CAPTION) * 16 / 9)));
+  const caption = document.documentElement.classList.contains('bare') ? 0 : CAPTION;
+  const width = Math.max(160, Math.floor(Math.min(box.clientWidth, (box.clientHeight - caption) * 16 / 9)));
   stage.style.width = `${width}px`;
   stage.style.height = `${Math.round(width * 9 / 16)}px`;
   stage.style.setProperty('--scale', String(width / DESK));
@@ -896,6 +897,16 @@ function drawVideo(segment, at) {
 }
 
 const labelOf = segment => segment.film || 'camera';
+
+// The sentence around a spoken word: it ends at a full stop or a pause of more than half a second.
+function sentenceAt(index) {
+  const ends = i => /[.!?]$/.test(M.words[i][0]) || (M.words[i + 1] && M.words[i + 1][1] - M.words[i][2] > 0.5);
+  let from = index;
+  while (from > 0 && !ends(from - 1)) from--;
+  let to = index;
+  while (to < M.words.length - 1 && !ends(to)) to++;
+  return M.words.slice(from, to + 1).map(word => word[0]).join(' ');
+}
 
 function drawCaption(at) {
   const index = at == null || !M.words.length ? -1 : wordAt(at);
@@ -1744,6 +1755,7 @@ window.__preview = {
     beats: E.beats, errors: E.errors, recoveries: E.recoveries,
     parts: M.segments.map(part => ({ start: part.start, length: part.length, scene: part.film || (part.camera ? 'camera' : '') })),
     caption: $('capNow')?.textContent || '',
+    line: R.word < 0 ? '' : sentenceAt(R.word),
   }; },
 };
 
