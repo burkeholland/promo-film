@@ -1,0 +1,510 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+async function signIn(browser: Browser, login: string) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  // A cold dev compile can reload /login mid-click, so retry the whole sign-in.
+  await expect(async () => {
+    await page.goto("/login", { waitUntil: "networkidle" });
+    // An earlier attempt may have signed in while "/" was still compiling.
+    if (new URL(page.url()).pathname === "/") return;
+    await page.getByLabel("Local test account").fill(login);
+    await page.getByRole("button", { name: "Sign in locally" }).click();
+    await expect(page).toHaveURL("/", { timeout: 20_000 });
+  }).toPass({ timeout: 90_000 });
+  return { context, page };
+}
+
+/** Fails on any serious or critical WCAG A/AA problem on the page as it is now. */
+async function expectAccessible(page: Page, label: string) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .exclude("iframe")
+    .analyze();
+  const serious = violations.filter((item) => item.impact === "serious" || item.impact === "critical");
+  expect(serious.map((item) => `${label}: ${item.id} ${item.nodes.map((node) => node.target).join(", ")}`)).toEqual([]);
+}
+
+/** Opens an account menu item, retrying while the page is still hydrating. */
+async function accountItem(page: Page, login: string, name: string) {
+  await expect(async () => {
+    const item = page.getByRole("menuitem", { name });
+    if (!(await item.isVisible())) await page.getByRole("button", { name: `Account: ${login}` }).click();
+    await expect(item).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await page.getByRole("menuitem", { name }).click();
+}
+
+async function createLiveProject(page: Page) {
+  await expectAccessible(page, "home");
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
+  await expectAccessible(page, "new project dialog");
+  await page.getByLabel("Project name").fill("MCP launch film");
+  await page.getByLabel("Owner").fill("github");
+  await page.getByLabel("Repository").fill("promo-film");
+  await page.getByLabel("Branch").fill("main");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(/\/projects\/proj_/);
+  return page.url().split("/").pop()!;
+}
+
+const sha = (bytes: Buffer | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+function eventsOf(result: { content: Array<{ text: string }> }) {
+  return JSON.parse(result.content[0].text) as { events: Array<{ id: string; type: string }>; cursor: string };
+}
+
+async function connectMcp(token: string) {
+  const client = new Client({ name: "e2e-agent", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://localhost:3100/api/mcp"), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  return client;
+}
+
+/** Pads a playable MP4 with a trailing `free` box, which players skip, to make it large. */
+function padMp4(bytes: Buffer, extra: number) {
+  const box = Buffer.alloc(8 + extra);
+  box.writeUInt32BE(box.length, 0);
+  box.write("free", 4, "ascii");
+  return Buffer.concat([bytes, box]);
+}
+
+async function callMcp(token: string, name: string, args: Record<string, unknown>) {
+  const response = await fetch("http://localhost:3100/api/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json, text/event-stream",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const body = await response.json();
+  expect(response.ok, JSON.stringify(body)).toBeTruthy();
+  expect(body.error, JSON.stringify(body)).toBeUndefined();
+  return body.result;
+}
+
+test("two users review a live film and an MCP agent resolves the note", async ({
+  browser,
+}) => {
+  const owner = await signIn(browser, "burke");
+  const reviewer = await signIn(browser, "katie");
+  // The account menu follows the menu keyboard pattern.
+  await owner.page.getByRole("button", { name: "Account: burke" }).click();
+  await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
+  await owner.page.keyboard.press("ArrowDown");
+  await expect(owner.page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
+  await owner.page.keyboard.press("ArrowDown");
+  await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
+  await owner.page.keyboard.press("Escape");
+  await expect(owner.page.getByRole("button", { name: "Account: burke" })).toBeFocused();
+  // The film loads a binary image from the commit and the take's recording through the preview.
+  const previewFiles = new Map<string, { status: number; body: Promise<Buffer> }>();
+  owner.page.on("response", (response) => {
+    const name = /\/(film\/logo\.png|media\/recording\.mp4)(\?|$)/.exec(new URL(response.url()).pathname + "?")?.[1];
+    if (name && !previewFiles.has(name)) {
+      previewFiles.set(name, { status: response.status(), body: response.body().catch(() => Buffer.alloc(0)) });
+    }
+  });
+  const projectId = await createLiveProject(owner.page);
+
+  // The owner invites the reviewer from the People dialog in the account menu.
+  await accountItem(owner.page, "burke", "People");
+  await owner.page.getByLabel("GitHub login").fill("katie");
+  await owner.page.getByRole("button", { name: "Add" }).click();
+  await expect(owner.page.getByText("Added katie as a reviewer")).toBeVisible();
+  await expect(owner.page.getByText("@katie")).toBeVisible();
+  await owner.page.keyboard.press("Escape");
+  await expect(owner.page.getByRole("dialog", { name: "People" })).toBeHidden();
+  await reviewer.page.goto(`/projects/${projectId}`);
+
+  const preview = owner.page.locator('iframe[title="MCP launch film live preview"]');
+  await expect(preview).toBeVisible();
+  await expect(owner.page.locator(".frame-chip")).toContainText(/frame 0/, { timeout: 30_000 });
+  const previewSource = new URL((await preview.getAttribute("src"))!);
+  const routedPreview = await owner.context.request.get(
+    `http://127.0.0.1:3102${previewSource.pathname}${previewSource.search}`,
+  );
+  expect(routedPreview.ok()).toBeTruthy();
+  expect(routedPreview.headers()["x-promo-preview-channel"]).toBeTruthy();
+  // Each reviewer sees both people, not just themselves.
+  for (const page of [owner.page, reviewer.page]) {
+    await expect(page.locator('.presence-stack [title="burke"]')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.presence-stack [title="katie"]')).toBeVisible({ timeout: 20_000 });
+  }
+  // The server, not just each page's own state, holds two distinct people.
+  await expect
+    .poll(async () => {
+      const { presence } = await (await reviewer.context.request.get(`/api/projects/${projectId}/presence`)).json();
+      return [...new Set((presence as Array<{ login: string }>).map((person) => person.login))].sort();
+    }, { timeout: 20_000 })
+    .toEqual(["burke", "katie"]);
+
+  const film = preview.contentFrame();
+  await expect
+    .poll(() => film.locator("#recording").evaluate((element) => (element as HTMLVideoElement).readyState), {
+      timeout: 20_000,
+    })
+    .toBeGreaterThanOrEqual(1);
+  await expect.poll(() => previewFiles.has("film/logo.png"), { timeout: 20_000 }).toBe(true);
+  const logo = previewFiles.get("film/logo.png")!;
+  expect(logo.status).toBe(200);
+  expect(sha(await logo.body)).toBe(sha(readFileSync(path.join(process.cwd(), "testdata/mock-repo/film/logo.png"))));
+  const recording = previewFiles.get("media/recording.mp4");
+  expect(recording && [200, 206].includes(recording.status)).toBe(true);
+  const recordingRange = await owner.context.request.get(
+    `${previewSource.origin}${previewSource.pathname.replace(/\/[^/]*$/, "")}/media/recording.mp4`,
+    { headers: { Range: "bytes=100-199" } },
+  );
+  expect(recordingRange.status()).toBe(206);
+  expect(sha(await recordingRange.body())).toBe(
+    sha(readFileSync(path.join(process.cwd(), "testdata/mock-repo/assets/video/recording.mp4")).subarray(100, 200)),
+  );
+
+  // Pause on a real frame inside the demo scene, then pin the note there.
+  await film.locator("body").evaluate(() => {
+    const api = (window as unknown as { __preview: { seek(t: number): void; play(on: boolean): void } }).__preview;
+    api.play(false);
+    api.seek(2.5);
+  });
+  await expect(owner.page.locator(".frame-chip")).toContainText("frame 75", { timeout: 20_000 });
+  await expect(owner.page.locator(".review-strip")).toContainText(/demo/i);
+  await owner.page.getByLabel("Add a note at this frame").fill("The title should land sooner.");
+  await owner.page.getByRole("button", { name: "Pin note" }).click();
+  await expect(owner.page.getByText("The title should land sooner.")).toBeVisible();
+  await expect(reviewer.page.getByText("The title should land sooner.")).toBeVisible({
+    timeout: 20_000,
+  });
+
+  await expectAccessible(owner.page, "workspace");
+  await owner.page.getByRole("button", { name: "Caption", exact: true }).click();
+  await owner.page.getByLabel("Replacement caption").fill("Fix the exact frame.");
+  await owner.page.getByRole("button", { name: "Save edit" }).click();
+  await expect(reviewer.page.getByText("Fix the exact frame.").first()).toBeVisible({
+    timeout: 20_000,
+  });
+
+  const notesResponse = await owner.context.request.get(`/api/projects/${projectId}/notes`);
+  const pinned = (await notesResponse.json()).notes[0];
+  expect(pinned).toMatchObject({ frame: 75, scene: "demo" });
+  expect(pinned.cutTime).toBeCloseTo(2.5, 2);
+  expect(pinned.sceneTime).toBeCloseTo(2.5, 2);
+  // The owner connects an agent from the account menu and copies its MCP config.
+  await accountItem(owner.page, "burke", "Connect agent");
+  const connect = owner.page.getByRole("dialog", { name: "Connect an AI agent" });
+  await expect(connect).toBeVisible();
+  await expectAccessible(owner.page, "connect agent dialog");
+  await connect.getByRole("button", { name: "Create key" }).click();
+  const config = JSON.parse(await connect.getByLabel("MCP config", { exact: true }).innerText());
+  const server = config.mcpServers["promo-studio"];
+  expect(server.url).toBe("http://localhost:3100/api/mcp");
+  const token = (server.headers.Authorization as string).replace(/^Bearer /, "");
+  // An agent finds the project and the note on its own through a real MCP SDK client.
+  const agent = await connectMcp(token);
+  const projects = (await agent.callTool({ name: "list_projects", arguments: {} })).structuredContent as {
+    projects: Array<{ id: string; name: string }>;
+  };
+  expect(projects.projects.map((project) => project.id)).toEqual([projectId]);
+  const discovered = (
+    await agent.callTool({ name: "list_notes", arguments: { projectId, status: "open" } })
+  ).structuredContent as { notes: Array<{ id: string; body: string; frame: number; revisionId: string }> };
+  const note = discovered.notes.find((item) => item.body === "The title should land sooner.")!;
+  expect(note).toMatchObject({ id: pinned.id, frame: 75 });
+  // The dialog notices the agent's first call on its own.
+  await expect(connect.getByText("Your agent is connected.")).toBeVisible({ timeout: 15_000 });
+  await owner.page.keyboard.press("Escape");
+  await expect(connect).toBeHidden();
+  const toolListResponse = await fetch("http://localhost:3100/api/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json, text/event-stream",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+  });
+  const toolList = await toolListResponse.json();
+  expect(toolListResponse.ok, JSON.stringify(toolList)).toBeTruthy();
+  expect(toolList.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+    "list_projects",
+    "get_project",
+    "list_notes",
+    "claim_note",
+    "get_note",
+    "post_progress",
+    "mark_fix_ready",
+    "reply_to_note",
+    "get_frame",
+    "attach_cut",
+    "watch",
+  ]);
+
+  const watched = eventsOf(await callMcp(token, "watch", { projectId, since: null, wait: 0 }));
+  expect(watched.events.map((event) => event.type)).toContain("note.created");
+  expect(watched.cursor).toMatch(/^\d+$/);
+  // Reusing the returned cursor gives nothing old back.
+  const quiet = eventsOf(await callMcp(token, "watch", { projectId, since: watched.cursor, wait: 0 }));
+  expect(quiet.events).toEqual([]);
+  expect(quiet.cursor).toBe(watched.cursor);
+  const claimed = (await agent.callTool({ name: "claim_note", arguments: { projectId, noteId: note.id } }))
+    .structuredContent as { note: { status: string } };
+  expect(claimed.note.status).toBe("in_progress");
+  const frame = (await agent.callTool({ name: "get_frame", arguments: { projectId, noteId: note.id } }))
+    .structuredContent as { frame: { frame: number; scene: string; revisionSha: string } };
+  expect(frame.frame).toMatchObject({ frame: 75, scene: "demo", revisionSha: "1111111111111111111111111111111111111111" });
+
+  await callMcp(token, "post_progress", { projectId, noteId: note.id, message: "Editing the demo scene", percent: 50 });
+  const ready = (
+    await agent.callTool({
+      name: "mark_fix_ready",
+      arguments: {
+        projectId,
+        noteId: note.id,
+        commit: "2222222222222222222222222222222222222222",
+        summary: "Moved the title to the review frame.",
+      },
+    })
+  ).structuredContent as { note: { status: string; fixCommit: string } };
+  expect(ready.note).toMatchObject({ status: "ready", fixCommit: "2222222222222222222222222222222222222222" });
+  // The agent's key belongs to the author, but agents still can't resolve.
+  const agentResolve = await fetch(`http://localhost:3100/api/projects/${projectId}/notes/${note.id}/resolve`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  expect(agentResolve.status).toBe(403);
+  await expect(reviewer.page.getByText(/Moved the title/).filter({ visible: true }).first()).toBeVisible({ timeout: 20_000 });
+  const resolved = await owner.context.request.post(`/api/projects/${projectId}/notes/${note.id}/resolve`, { data: {} });
+  expect(resolved.ok(), await resolved.text()).toBeTruthy();
+  expect((await resolved.json()).note).toMatchObject({ status: "done", resolvedCommit: "2222222222222222222222222222222222222222" });
+  const after = eventsOf(await callMcp(token, "watch", { projectId, since: watched.cursor, wait: 0 }));
+  const seenBefore = new Set(watched.events.map((event) => event.id));
+  expect(after.events.length).toBeGreaterThan(0);
+  expect(after.events.some((event) => seenBefore.has(event.id))).toBe(false);
+  expect(after.events.map((event) => event.type)).not.toContain("note.created");
+
+  const { readFile, stat } = await import("node:fs/promises");
+  const fixturePath = path.join(process.cwd(), "testdata/milestone.mp4");
+  const fixture = await stat(fixturePath);
+  const start = await owner.context.request.post(`/api/projects/${projectId}/cuts`, {
+    data: {
+      revisionId: note.revisionId,
+      name: "Café 🎬.mp4",
+      mime: "video/mp4",
+      size: fixture.size,
+    },
+  });
+  expect(start.ok()).toBeTruthy();
+  const upload = await start.json();
+  const bytes = await readFile(fixturePath);
+  const part = await owner.context.request.put(
+    `/api/projects/${projectId}/cuts/${upload.uploadId}/parts/0`,
+    { data: bytes },
+  );
+  expect(part.ok()).toBeTruthy();
+  await callMcp(token, "attach_cut", { projectId, uploadId: upload.uploadId });
+
+  const cookieLeak = await preview
+    .contentFrame()
+    .locator("body")
+    .evaluate(() => document.cookie);
+  expect(cookieLeak).toBe("");
+
+  await owner.page.reload();
+  await owner.page.getByRole("button", { name: /^MP4/ }).click();
+  await owner.page.getByTestId("play-milestone").click();
+  const video = owner.page.getByTestId("milestone-video");
+  await expect(video).toBeVisible();
+  const download = await owner.context.request.get(new URL((await video.getAttribute("src"))!, owner.page.url()).href);
+  expect(download.ok()).toBeTruthy();
+  expect(download.headers()["content-disposition"]).toContain("filename*=UTF-8''Caf%C3%A9%20%F0%9F%8E%AC.mp4");
+  expect(sha(await download.body())).toBe(sha(bytes));
+  await expect(owner.page.getByText("Café 🎬.mp4").first()).toBeVisible();
+  await video.evaluate(async (element) => {
+    const media = element as HTMLVideoElement;
+    media.muted = true;
+    await media.play();
+  });
+  await expect
+    .poll(() => video.evaluate((element) => (element as HTMLVideoElement).currentTime))
+    .toBeGreaterThan(0);
+
+  // A take larger than Next's 10 MB proxy buffer uploads whole and replaces the Git copy.
+  const take = padMp4(readFileSync(path.join(process.cwd(), "testdata/mock-repo/assets/video/recording.mp4")), 12 * 1024 * 1024);
+  const uploaded = await owner.context.request.put(
+    `/api/projects/${projectId}/assets?path=${encodeURIComponent("assets/video/recording.mp4")}`,
+    { data: take, headers: { "content-type": "video/mp4" }, timeout: 60_000 },
+  );
+  expect(uploaded.status(), await uploaded.text()).toBe(201);
+  expect((await uploaded.json()).asset).toMatchObject({ size: take.length, sha256: sha(take) });
+  const takeUrl = `${previewSource.origin}${previewSource.pathname.replace(/\/[^/]*$/, "")}/media/recording.mp4`;
+  const whole = await owner.context.request.get(takeUrl, { timeout: 60_000 });
+  expect(whole.status()).toBe(200);
+  expect(sha(await whole.body())).toBe(sha(take));
+  const tail = await owner.context.request.get(takeUrl, { headers: { Range: `bytes=${take.length - 4096}-` } });
+  expect(tail.status()).toBe(206);
+  expect(sha(await tail.body())).toBe(sha(take.subarray(take.length - 4096)));
+  await owner.page.reload();
+  const replayed = owner.page.locator('iframe[title="MCP launch film live preview"]').contentFrame();
+  await expect
+    .poll(() => replayed.locator("#recording").evaluate((element) => (element as HTMLVideoElement).readyState), {
+      timeout: 20_000,
+    })
+    .toBeGreaterThanOrEqual(1);
+  await replayed.locator("#recording").evaluate((element) => {
+    (element as HTMLVideoElement).muted = true;
+    (window as unknown as { __preview: { seek(t: number): void; play(on: boolean): void } }).__preview.seek(4);
+    (window as unknown as { __preview: { play(on: boolean): void } }).__preview.play(true);
+  });
+  await expect
+    .poll(() => replayed.locator("#recording").evaluate((element) => (element as HTMLVideoElement).currentTime), {
+      timeout: 20_000,
+    })
+    .toBeGreaterThan(4.2);
+
+  await agent.close();
+  await owner.context.close();
+  await reviewer.context.close();
+});
+
+test("a note goes round the lifecycle: assign, take it, fix ready, check, send back, resolve", async ({ browser }) => {
+  const owner = await signIn(browser, "sara");
+  const { page } = owner;
+  // The reviewer has signed in once, so the owner can add her.
+  await (await signIn(browser, "katie")).context.close();
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await page.getByLabel("Project name").fill("Lifecycle film");
+  await page.getByLabel("Owner").fill("github");
+  await page.getByLabel("Repository").fill("promo-film");
+  await page.getByLabel("Branch").fill("main");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(/\/projects\/proj_/);
+  const projectId = page.url().split("/").pop()!;
+  await accountItem(page, "sara", "People");
+  await page.getByLabel("GitHub login").fill("katie");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByText("Added katie as a reviewer")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const film = page.locator('iframe[title="Lifecycle film live preview"]').contentFrame();
+  const pin = async (time: number, body: string) => {
+    await expect(async () => {
+      await film.locator("body").evaluate((_, t) => {
+        const api = (window as unknown as { __preview: { seek(t: number): void; play(on: boolean): void } }).__preview;
+        api.play(false);
+        api.seek(t);
+      }, time);
+      await expect(page.locator(".frame-chip")).toContainText(`frame ${Math.round(time * 30)}`, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    await page.getByLabel("Add a note at this frame").fill(body);
+    await page.getByRole("button", { name: "Pin note" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(body) })).toBeVisible();
+  };
+  await pin(2.5, "The cursor jumps too early.");
+  await pin(1, "The title needs more room.");
+  const noteOf = async (body: string) => {
+    const { notes } = await (await owner.context.request.get(`/api/projects/${projectId}/notes`)).json();
+    return (notes as Array<{ id: string; body: string; status: string; round: number; assignee: { kind: string } | null }>).find(
+      (note) => note.body === body,
+    )!;
+  };
+
+  // Open the first note's thread, reply, and hand it to Copilot.
+  await page.getByRole("button", { name: /The cursor jumps too early/ }).click();
+  await page.getByLabel("Reply", { exact: true }).fill("It lands before the field is ready.");
+  await page.getByRole("button", { name: "Send reply" }).click();
+  await expect(page.getByText("It lands before the field is ready.")).toBeVisible();
+  await page.getByRole("button", { name: "Assign", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Copilot/ }).click();
+  await expect(page.getByText("Waiting for Copilot.")).toBeVisible();
+  await page.getByRole("button", { name: "All notes" }).click();
+
+  // Take the second note from the inbox.
+  await page.getByRole("button", { name: /2 notes/ }).click();
+  await expect(page.getByRole("heading", { name: "Notes inbox" })).toBeVisible();
+  await expectAccessible(page, "notes inbox");
+  const card = page.locator(".ic").filter({ hasText: "The title needs more room." });
+  await card.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("menuitem", { name: "Me", exact: true }).click();
+  await expect.poll(async () => (await noteOf("The title needs more room.")).status).toBe("in_progress");
+  await page.getByRole("button", { name: /2 notes/ }).click();
+
+  // The agent connects, claims the note, reports progress and pushes a fix.
+  await accountItem(page, "sara", "Connect agent");
+  const connect = page.getByRole("dialog", { name: "Connect an AI agent" });
+  await connect.getByRole("button", { name: "Create key" }).click();
+  const config = JSON.parse(await connect.getByLabel("MCP config", { exact: true }).innerText());
+  const token = (config.mcpServers["promo-studio"].headers.Authorization as string).replace(/^Bearer /, "");
+  await page.keyboard.press("Escape");
+  const noteId = (await noteOf("The cursor jumps too early.")).id;
+  await callMcp(token, "claim_note", { projectId, noteId });
+  await callMcp(token, "post_progress", { projectId, noteId, message: "Editing the demo scene", percent: 40 });
+  await expect(page.getByText("Editing the demo scene")).toBeVisible({ timeout: 20_000 });
+  await callMcp(token, "mark_fix_ready", {
+    projectId,
+    noteId,
+    commit: "2222222222222222222222222222222222222222",
+    summary: "Moved the click 6 frames later",
+  });
+
+  // The new-version toast leads straight into the check.
+  const toast = page.locator(".fix-toast");
+  await expect(toast).toContainText("2222222", { timeout: 20_000 });
+  await expect(toast.getByRole("button", { name: "Load new version" })).toBeVisible();
+  await page.getByRole("button", { name: "Check all 1" }).click();
+  const check = page.getByRole("region", { name: "Check the fix" });
+  await expect(check).toContainText("Before");
+  await expect(check.getByRole("button", { name: "Side by side" })).toHaveAttribute("aria-pressed", "true");
+  await expect(check.locator(".check-pane.after")).toBeVisible();
+  await check.getByRole("button", { name: "Swipe" }).click();
+  await check.getByLabel("Swipe between before and after").fill("30");
+  await expect(check.locator(".check-pane.after")).toHaveAttribute("style", /inset\(0(px)? 0(px)? 0(px)? 30%\)/);
+  await check.getByRole("button", { name: "Flip" }).click();
+  await expect(check.locator(".check-pane.before")).toBeHidden();
+  await check.getByRole("button", { name: /Showing after/ }).click();
+  await expect(check.locator(".check-pane.before")).toBeVisible();
+  await expect(check.locator(".check-pane.after")).toBeHidden();
+  await expectAccessible(page, "check the fix");
+
+  // Round 2: send it back to Copilot.
+  await check.getByRole("button", { name: /Still not right/ }).click();
+  const sendBack = page.getByRole("form", { name: "Send back" });
+  await sendBack.getByLabel("What's still not right").fill("Better, but slow it down a little.");
+  await expect(sendBack.getByRole("radio", { name: "Send back to Copilot" })).toHaveAttribute("aria-checked", "true");
+  await sendBack.getByRole("button", { name: "Send back", exact: true }).click();
+  await expect.poll(async () => {
+    const note = await noteOf("The cursor jumps too early.");
+    return [note.round, note.assignee?.kind];
+  }).toEqual([2, "agent"]);
+
+  await callMcp(token, "claim_note", { projectId, noteId });
+  await callMcp(token, "mark_fix_ready", {
+    projectId,
+    noteId,
+    commit: "5555555555555555555555555555555555555555",
+    summary: "Slowed the pointer down",
+  });
+  await expect(toast).toContainText("5555555", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Check all 1" }).click();
+  await check.getByRole("button", { name: /Looks good, resolve/ }).click();
+  await expect.poll(async () => (await noteOf("The cursor jumps too early.")).status).toBe("done");
+  await expect(page.getByRole("button", { name: /The cursor jumps too early/ })).toBeHidden();
+
+  await owner.context.close();
+});
