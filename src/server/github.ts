@@ -118,7 +118,7 @@ export async function branchRevision(
 }
 
 const allowedPreviewPath = (filePath: string) =>
-  /^(?:film\/.+|assets\/video\/.+|assets\/sounds\/.+)$/.test(filePath);
+  /^(?:film\/.+|lib\/[^/]+\.mjs|assets\/video\/.+|assets\/sounds\/.+)$/.test(filePath);
 
 export function normalizePreviewPath(value: string): string {
   const clean = value.replaceAll("\\", "/").replace(/^\/+/, "");

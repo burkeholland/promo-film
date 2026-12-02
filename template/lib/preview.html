@@ -823,8 +823,11 @@ const R = {
 const CAPTION = 36; // the height of the line of words under the picture
 function layoutStage() {
   const box = $('stagebox');
-  const caption = document.documentElement.classList.contains('bare') ? 0 : CAPTION;
-  const width = Math.max(160, Math.floor(Math.min(box.clientWidth, (box.clientHeight - caption) * 16 / 9)));
+  const bare = document.documentElement.classList.contains('bare');
+  const caption = bare ? 0 : CAPTION;
+  const fit = Math.min(box.clientWidth, (box.clientHeight - caption) * 16 / 9);
+  // A bare frame is already 16:9; rounding the height must not leave a 1 px strip at the side.
+  const width = Math.max(160, bare && box.clientWidth - fit < 2 ? box.clientWidth : Math.floor(fit));
   stage.style.width = `${width}px`;
   stage.style.height = `${Math.round(width * 9 / 16)}px`;
   stage.style.setProperty('--scale', String(width / DESK));

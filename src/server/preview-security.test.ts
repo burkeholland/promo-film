@@ -63,6 +63,10 @@ describe("isolated preview security", () => {
     expect(() => normalizePreviewPath("src/server/db/index.ts")).toThrow();
     expect(() => normalizePreviewPath("film/scenes/../../secret")).toThrow();
     expect(normalizePreviewPath("film/scenes/demo.mjs")).toBe("film/scenes/demo.mjs");
+    // Newer films import shared modules such as ../lib/caption-ids.mjs.
+    expect(normalizePreviewPath("lib/caption-ids.mjs")).toBe("lib/caption-ids.mjs");
+    expect(() => normalizePreviewPath("lib/preview.html")).toThrow();
+    expect(() => normalizePreviewPath("lib/nested/x.mjs")).toThrow();
   });
 
   it("serves the shell and ignores any cookies or authorization a browser attaches", async () => {

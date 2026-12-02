@@ -1400,15 +1400,21 @@ details.disclosure[open] summary {
 .player {
   position: relative;
   overflow: hidden;
-  border-radius: var(--radius);
-  background: #0f2238;
+  /* The top corners are rounded by .stage::after: Chrome's own rounded clip leaves a dark fringe
+     around a cross-origin frame. */
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: transparent;
   color: #fff;
+}
+
+.player.skeleton {
+  border-radius: var(--radius);
 }
 
 .stage {
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #0f2238;
+  background: transparent;
   container-type: inline-size;
 }
 
@@ -1418,7 +1424,22 @@ details.disclosure[open] summary {
   width: 100%;
   height: 100%;
   border: 0;
+  background: transparent;
+}
+
+.stage video {
   background: #0f2238;
+}
+
+.stage::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  box-shadow: 0 0 0 var(--radius) var(--surface);
+  clip-path: inset(0);
+  pointer-events: none;
 }
 
 .caption-pill {
@@ -1436,8 +1457,12 @@ details.disclosure[open] summary {
   font-weight: 500;
   line-height: 1.3;
   pointer-events: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Real captions run long: wrap to two lines rather than cut the sentence off. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .stage-overlay {
