@@ -21,14 +21,18 @@ try {
     "list_projects",
     "get_project",
     "list_notes",
+    "get_note",
     "claim_note",
-    "resolve_note",
+    "post_progress",
+    "mark_fix_ready",
+    "reply_to_note",
     "get_frame",
     "attach_cut",
     "watch",
   ];
   const missing = required.filter((name) => !names.has(name));
   if (missing.length) throw new Error(`MCP server is missing tools: ${missing.join(", ")}`);
+  if (names.has("resolve_note")) throw new Error("Agents must not be able to resolve notes.");
 
   const listed = await client.callTool({ name: "list_projects", arguments: {} });
   const projects = (listed.structuredContent as { projects?: Array<{ id: string }> } | undefined)?.projects;

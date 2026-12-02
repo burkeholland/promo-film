@@ -4,12 +4,17 @@ import { closeDb, getDb, schema } from "@/server/db";
 import { createProject } from "@/server/projects";
 import { requireProjectAccess, type Actor } from "@/server/http";
 import {
+  assignNote,
   claimNote,
   createCaptionEdit,
   createNote,
   heartbeat,
   listNotes,
+  markFixReady,
+  postProgress,
+  replyToNote,
   resolveNote,
+  sendBackNote,
 } from "@/server/review";
 
 const actor = (id: string, login: string, agent: string | null = null): Actor => ({
@@ -122,25 +127,98 @@ describe("review permissions, claims, and frame metadata", () => {
       claimNote(projectId, note.id, agentB),
     ]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const rejected = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ status: 409 });
     const claimed = results.find(
       (result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof claimNote>>> =>
         result.status === "fulfilled",
     )!.value;
-    await expect(claimNote(projectId, note.id, claimed.claimedBy?.includes("A") ? agentA : agentB))
-      .resolves.toMatchObject({ status: "claimed" });
     const winner = claimed.claimedBy?.includes("A") ? agentA : agentB;
-    const resolved = await resolveNote(projectId, note.id, winner, {
+    const loser = winner === agentA ? agentB : agentA;
+    await expect(claimNote(projectId, note.id, winner)).resolves.toMatchObject({ status: "in_progress" });
+    await expect(
+      postProgress(projectId, note.id, loser, { message: "Not mine" }),
+    ).rejects.toMatchObject({ status: 409 });
+    await postProgress(projectId, note.id, winner, { message: "Editing film/scenes/demo.mjs", percent: 40 });
+    const ready = await markFixReady(projectId, note.id, winner, {
       commit: "2222222222222222222222222222222222222222",
-      reply: "Moved the title.",
+      summary: "Moved the title.",
     });
-    expect(resolved).toMatchObject({
-      status: "resolved",
-      resolvedCommit: "2222222222222222222222222222222222222222",
-      resolution: "Moved the title.",
+    expect(ready).toMatchObject({
+      status: "ready",
+      fixCommit: "2222222222222222222222222222222222222222",
+      fixSummary: "Moved the title.",
+      progress: null,
     });
+    expect(ready.fixRevisionId).toBeTruthy();
+    expect(ready.activity.map((item) => item.kind)).toEqual(["started", "progress", "fix_ready"]);
   });
 
+  it("lets only the author resolve, never an agent, and counts rounds when sent back", async () => {
+    const [note] = await listNotes(projectId, "ready");
+    const worker = note.claimedBy?.includes("A") ? agentA : agentB;
+    await expect(resolveNote(projectId, note.id, worker, {})).rejects.toMatchObject({ status: 403 });
+    await expect(resolveNote(projectId, note.id, owner, {})).rejects.toMatchObject({ status: 403 });
+    // An agent key that belongs to the author still can't resolve.
+    await expect(
+      resolveNote(projectId, note.id, { ...reviewer, agent: "Helper", tokenId: "t", scope: "full" }, {}),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      sendBackNote(projectId, note.id, worker, { body: "Bigger", to: "agent" }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    const back = await sendBackNote(projectId, note.id, reviewer, { body: "Make it bigger", to: "agent" });
+    expect(back).toMatchObject({ status: "assigned", round: 2, fixCommit: null, assignee: { kind: "agent" } });
+    // A person can't start a note that is waiting for Copilot, but an agent can.
+    await expect(claimNote(projectId, note.id, owner)).rejects.toMatchObject({ status: 409 });
+    await claimNote(projectId, note.id, agentA);
+    await markFixReady(projectId, note.id, agentA, {
+      commit: "3333333333333333333333333333333333333333",
+      summary: "Made the title larger.",
+    });
+    await replyToNote(projectId, note.id, owner, { body: "Looks better to me." });
+    const done = await resolveNote(projectId, note.id, reviewer, {});
+    expect(done).toMatchObject({
+      status: "done",
+      resolvedCommit: "3333333333333333333333333333333333333333",
+      resolution: "Made the title larger.",
+      round: 2,
+    });
+    expect(done.activity.map((item) => item.kind)).toEqual([
+      "started",
+      "progress",
+      "fix_ready",
+      "sent_back",
+      "started",
+      "fix_ready",
+      "reply",
+      "resolved",
+    ]);
+    expect(done.activity.find((item) => item.kind === "sent_back")).toMatchObject({ round: 2, body: "Make it bigger" });
+  });
+
+  it("assigns to Copilot, a member or yourself, and agents can't assign", async () => {
+    const note = await createNote(projectId, reviewer, {
+      revisionId,
+      body: "Slow the zoom.",
+      cutTime: 3,
+      frame: 90,
+      scene: "demo",
+      sceneTime: 3,
+    });
+    await expect(assignNote(projectId, note.id, agentA, { to: "agent" })).rejects.toMatchObject({ status: 403 });
+    await expect(
+      assignNote(projectId, note.id, owner, { to: "user", userId: stranger.id }),
+    ).rejects.toMatchObject({ status: 400 });
+    const toReviewer = await assignNote(projectId, note.id, owner, { to: "user", userId: reviewer.id });
+    expect(toReviewer).toMatchObject({ status: "assigned", assignee: { kind: "user", login: "reviewer" } });
+    await expect(claimNote(projectId, note.id, agentA)).rejects.toMatchObject({ status: 409 });
+    const mine = await assignNote(projectId, note.id, owner, { to: "me" });
+    expect(mine).toMatchObject({ status: "in_progress", claimedByUserId: owner.id, assignee: { login: "owner" } });
+    await expect(
+      markFixReady(projectId, note.id, owner, { commit: "abc", summary: "x" }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
   it("refuses caption and note revisions from another project", async () => {
     const db = await getDb();
     const [other] = await db

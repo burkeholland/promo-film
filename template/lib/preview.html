@@ -1729,6 +1729,7 @@ async function boot() {
 window.__preview = {
   seek: t => seek(Number(t)),
   play: on => play(on),
+  mute: on => setMuted(Boolean(on)),
   state: () => {
     const segment = segmentAt(S.time);
     const sceneTime = segment ? Math.max(0, S.time - segment.start) : S.time;
@@ -1741,6 +1742,8 @@ window.__preview = {
     videoTime: video.currentTime, loading: M.loading, error: M.error, expected: filmNames().length,
     films: [...films.values()].map(entry => ({ name: entry.name, ready: Boolean(entry.api), error: entry.error })),
     beats: E.beats, errors: E.errors, recoveries: E.recoveries,
+    parts: M.segments.map(part => ({ start: part.start, length: part.length, scene: part.film || (part.camera ? 'camera' : '') })),
+    caption: $('capNow')?.textContent || '',
   }; },
 };
 

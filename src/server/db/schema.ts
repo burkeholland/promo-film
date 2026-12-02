@@ -1,5 +1,6 @@
 import {
   bigserial,
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -14,7 +15,17 @@ import { sql } from "drizzle-orm";
 
 export type ProjectRole = "owner" | "reviewer";
 export type ProjectKind = "live" | "upload";
-export type NoteStatus = "open" | "claimed" | "resolved";
+export type NoteStatus = "open" | "assigned" | "in_progress" | "ready" | "done";
+export type AssigneeKind = "agent" | "user";
+export type ActivityKind =
+  | "reply"
+  | "assigned"
+  | "started"
+  | "progress"
+  | "fix_ready"
+  | "sent_back"
+  | "resolved"
+  | "reopened";
 export type TokenScope = "read" | "comment" | "full";
 
 export const users = pgTable(
@@ -125,12 +136,47 @@ export const notes = pgTable(
     resolvedCommit: text("resolved_commit"),
     resolution: text("resolution"),
     resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: "date" }),
+    assigneeKind: text("assignee_kind").$type<AssigneeKind>(),
+    assigneeUserId: text("assignee_user_id").references(() => users.id, { onDelete: "set null" }),
+    round: integer("round").notNull().default(1),
+    progress: text("progress"),
+    progressPct: integer("progress_pct"),
+    fixCommit: text("fix_commit"),
+    fixRevisionId: text("fix_revision_id").references(() => revisions.id, { onDelete: "set null" }),
+    fixSummary: text("fix_summary"),
+    fixReadyAt: timestamp("fix_ready_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (table) => [
     index("note_project_status_idx").on(table.projectId, table.status),
     index("note_revision_idx").on(table.revisionId),
+  ],
+);
+
+export const noteActivity = pgTable(
+  "note_activity",
+  {
+    id: text("id").primaryKey(),
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    noteId: text("note_id")
+      .notNull()
+      .references(() => notes.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<ActivityKind>().notNull(),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    actorName: text("actor_name").notNull(),
+    agent: boolean("agent").notNull().default(false),
+    round: integer("round").notNull().default(1),
+    body: text("body"),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("note_activity_note_idx").on(table.noteId, table.seq),
+    index("note_activity_project_idx").on(table.projectId, table.seq),
   ],
 );
 
@@ -302,6 +348,7 @@ export const schema = {
   projectMembers,
   revisions,
   notes,
+  noteActivity,
   captionEdits,
   presence,
   apiTokens,
@@ -314,5 +361,5 @@ export const schema = {
 
 export const PROJECT_MEMBER_ROLES = ["owner", "reviewer"] as const;
 export const PROJECT_KINDS = ["live", "upload"] as const;
-export const NOTE_STATUSES = ["open", "claimed", "resolved"] as const;
+export const NOTE_STATUSES = ["open", "assigned", "in_progress", "ready", "done"] as const;
 export const TOKEN_SCOPES = ["read", "comment", "full"] as const;

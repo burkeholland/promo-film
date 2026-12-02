@@ -164,6 +164,36 @@ export const mimeFor = (filePath: string) => {
   );
 };
 
+export async function commitRevision(
+  actor: Actor,
+  project: { repoOwner: string | null; repoName: string | null; repoBranch: string | null },
+  sha: string,
+): Promise<GitHubRevision | null> {
+  if (!/^[0-9a-f]{40}$/.test(sha)) return null;
+  const branch = project.repoBranch ?? "main";
+  if (mockEnabled()) {
+    return { sha, branch, message: null, author: actor.name ?? actor.login, committedAt: new Date() };
+  }
+  if (!project.repoOwner || !project.repoName) return null;
+  const client = await octokitFor(actor.id);
+  try {
+    const { data } = await client.repos.getCommit({
+      owner: project.repoOwner,
+      repo: project.repoName,
+      ref: sha,
+    });
+    return {
+      sha: data.sha,
+      branch,
+      message: data.commit.message.split("\n", 1)[0] ?? null,
+      author: data.commit.author?.name ?? data.author?.login ?? null,
+      committedAt: data.commit.author?.date ? new Date(data.commit.author.date) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function commitExists(
   actor: Actor,
   project: { repoOwner: string | null; repoName: string | null },

@@ -125,15 +125,21 @@ async function fetchGitBytes(
   fullPath: string,
 ): Promise<Uint8Array | null> {
   if (mockEnabled()) {
-    const file = path.join(MOCK_ROOT, fullPath);
-    if (!isInside(MOCK_ROOT, file)) return null;
-    try {
-      return new Uint8Array(await readFile(file));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      if ((error as NodeJS.ErrnoException).code === "EISDIR") return null;
-      throw error;
+    // Test commits can override single files: testdata/mock-revisions/<sha>/<path>.
+    const roots = [path.join(MOCK_ROOT, "..", "mock-revisions", sha), MOCK_ROOT];
+    for (const root of roots) {
+      const file = path.join(root, fullPath);
+      if (!isInside(root, file)) return null;
+      try {
+        return new Uint8Array(await readFile(file));
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") continue;
+        if (code === "EISDIR") return null;
+        throw error;
+      }
     }
+    return null;
   }
   if (!project.repoOwner || !project.repoName) throw new HttpError(404, "Repository not linked");
   const token = await githubTokenFor(project.ownerId);

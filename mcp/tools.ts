@@ -75,7 +75,7 @@ function result(data: Record<string, unknown>) {
 export function createPromoStudioServer(client: StudioClient) {
   const server = new McpServer(SERVER_INFO, {
     instructions:
-      "Promo Film Studio is a collaborative promo-film review room. Claim a note before resolving it, then resolve it with the pushed full commit SHA and a one-line reply.",
+      "Promo Film Studio is a review room for promo films. Work a note like this: claim_note, get_frame, make the fix and push it, post_progress as you go, then mark_fix_ready with the full commit SHA and a one-line summary. Only the note's author can resolve it, so agents never resolve notes. If the author sends a note back, it returns as assigned in a new round; read get_note for their reply.",
     jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
   });
 
@@ -105,10 +105,10 @@ export function createPromoStudioServer(client: StudioClient) {
     "list_notes",
     {
       title: "List notes",
-      description: "List frame-pinned review notes and revision metadata.",
+      description: "List frame-pinned review notes with status, round and assignee. Notes assigned to Copilot are waiting for an agent.",
       inputSchema: {
         projectId: z.string(),
-        status: z.enum(["open", "claimed", "resolved"]).optional(),
+        status: z.enum(["open", "assigned", "in_progress", "ready", "done"]).optional(),
       },
       annotations: READ_ONLY,
     },
@@ -127,7 +127,7 @@ export function createPromoStudioServer(client: StudioClient) {
     "claim_note",
     {
       title: "Claim note",
-      description: "Atomically claim an open review note. A competing claim returns an error.",
+      description: "Claim an open note, or one assigned to Copilot, and start work on it. A competing claim returns an error.",
       inputSchema: { projectId: z.string(), noteId: z.string() },
       annotations: WRITE,
     },
@@ -143,30 +143,73 @@ export function createPromoStudioServer(client: StudioClient) {
   );
 
   server.registerTool(
-    "resolve_note",
+    "get_note",
     {
-      title: "Resolve note",
-      description: "Resolve a claimed note with the full pushed commit SHA and one-line reply.",
+      title: "Get note",
+      description: "Get one note with its full thread: replies, assignments, progress, fixes and send-backs in order.",
+      inputSchema: { projectId: z.string(), noteId: z.string() },
+      annotations: READ_ONLY,
+    },
+    async ({ projectId, noteId }) =>
+      result({ note: (await client.request("GET", `/api/projects/${projectId}/notes/${noteId}`)).note }),
+  );
+
+  server.registerTool(
+    "post_progress",
+    {
+      title: "Post progress",
+      description: "Tell reviewers what you are doing on a note you claimed. Shows as live progress in the studio.",
       inputSchema: {
         projectId: z.string(),
         noteId: z.string(),
-        commit: z.string(),
-        reply: z.string().min(1),
+        message: z.string().min(1).max(500),
+        percent: z.number().int().min(0).max(100).optional(),
       },
       annotations: WRITE,
     },
-    async ({ projectId, noteId, commit, reply }) =>
+    async ({ projectId, noteId, message, percent }) =>
       result({
         note: (
-          await client.request(
-            "POST",
-            `/api/projects/${projectId}/notes/${noteId}/resolve`,
-            { commit, reply },
-          )
+          await client.request("POST", `/api/projects/${projectId}/notes/${noteId}/progress`, { message, percent })
         ).note,
       }),
   );
 
+  server.registerTool(
+    "mark_fix_ready",
+    {
+      title: "Mark fix ready",
+      description:
+        "Hand a fix back to the note's author to check. Push first, then pass the full 40-character commit SHA and a one-line summary. The author resolves it or sends it back.",
+      inputSchema: {
+        projectId: z.string(),
+        noteId: z.string(),
+        commit: z.string(),
+        summary: z.string().min(1).max(500),
+      },
+      annotations: WRITE,
+    },
+    async ({ projectId, noteId, commit, summary }) =>
+      result({
+        note: (
+          await client.request("POST", `/api/projects/${projectId}/notes/${noteId}/fix-ready`, { commit, summary })
+        ).note,
+      }),
+  );
+
+  server.registerTool(
+    "reply_to_note",
+    {
+      title: "Reply to note",
+      description: "Add a reply to a note's thread, for example to ask the author a question.",
+      inputSchema: { projectId: z.string(), noteId: z.string(), body: z.string().min(1).max(4000) },
+      annotations: WRITE,
+    },
+    async ({ projectId, noteId, body }) =>
+      result({
+        note: (await client.request("POST", `/api/projects/${projectId}/notes/${noteId}/reply`, { body })).note,
+      }),
+  );
   server.registerTool(
     "get_frame",
     {
@@ -264,8 +307,11 @@ export function listToolNames() {
     "list_projects",
     "get_project",
     "list_notes",
+    "get_note",
     "claim_note",
-    "resolve_note",
+    "post_progress",
+    "mark_fix_ready",
+    "reply_to_note",
     "get_frame",
     "attach_cut",
     "watch",

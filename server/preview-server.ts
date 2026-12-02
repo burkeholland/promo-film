@@ -150,18 +150,34 @@ function bridgeScript(channel: string) {
   const channelJson = JSON.stringify(channel);
   // Studio owns notes and exports, so the player's own Notes and Export controls are hidden and
   // its N key opens Studio's note box instead.
-  return `<style>#notesBtn,#exportBtn,#exportMenu,#drawer{display:none!important}</style>
+  // ?bare=1 hides the player's own bars so Studio can draw its controls around the picture.
+  // ?bare=still also hides the caption and keeps the sound off, for thumbnails and fix checks.
+  return `<style>#notesBtn,#exportBtn,#exportMenu,#drawer{display:none!important}
+html.bare .top,html.bare .dock,html.bare .caption,html.bare .flash{display:none!important}
+html.bare .app{grid-template-rows:minmax(0,1fr)!important}
+html.bare,html.bare body,html.bare .room,html.bare .main{background:#000!important}
+html.bare .room{padding:0!important}
+html.bare .stage{border-radius:0!important;box-shadow:none!important}</style>
 <script>
 (() => {
   const parentOrigin = ${parentOrigin};
   const channel = ${channelJson};
   const send = (type, detail = {}) => parent.postMessage({ source: "promo-film-preview", channel, type, ...detail }, parentOrigin);
+  const bare = new URLSearchParams(location.search).get("bare");
+  if (bare) document.documentElement.classList.add("bare");
+  if (bare === "still") {
+    setInterval(() => {
+      const video = document.getElementById("recording");
+      if (video && !video.muted) video.muted = true;
+    }, 100);
+  }
   addEventListener("message", (event) => {
     if (event.source !== parent || event.origin !== parentOrigin || event.data?.channel !== channel) return;
     if (!window.__preview) return;
     if (event.data.type === "studio:seek") window.__preview.seek(event.data.time);
     if (event.data.type === "studio:pause") window.__preview.play(false);
     if (event.data.type === "studio:play") window.__preview.play(true);
+    if (event.data.type === "studio:mute") window.__preview.mute?.(Boolean(event.data.muted));
     if (event.data.type === "studio:state") send("state", { state: window.__preview.state() });
   });
   const report = () => {

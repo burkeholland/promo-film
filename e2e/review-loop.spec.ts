@@ -235,7 +235,10 @@ test("two users review a live film and an MCP agent resolves the note", async ({
     "get_project",
     "list_notes",
     "claim_note",
-    "resolve_note",
+    "get_note",
+    "post_progress",
+    "mark_fix_ready",
+    "reply_to_note",
     "get_frame",
     "attach_cut",
     "watch",
@@ -250,18 +253,35 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   expect(quiet.cursor).toBe(watched.cursor);
   const claimed = (await agent.callTool({ name: "claim_note", arguments: { projectId, noteId: note.id } }))
     .structuredContent as { note: { status: string } };
-  expect(claimed.note.status).toBe("claimed");
+  expect(claimed.note.status).toBe("in_progress");
   const frame = (await agent.callTool({ name: "get_frame", arguments: { projectId, noteId: note.id } }))
     .structuredContent as { frame: { frame: number; scene: string; revisionSha: string } };
   expect(frame.frame).toMatchObject({ frame: 75, scene: "demo", revisionSha: "1111111111111111111111111111111111111111" });
 
-  await callMcp(token, "resolve_note", {
-    projectId,
-    noteId: note.id,
-    commit: "2222222222222222222222222222222222222222",
-    reply: "Moved the title to the review frame.",
+  await callMcp(token, "post_progress", { projectId, noteId: note.id, message: "Editing the demo scene", percent: 50 });
+  const ready = (
+    await agent.callTool({
+      name: "mark_fix_ready",
+      arguments: {
+        projectId,
+        noteId: note.id,
+        commit: "2222222222222222222222222222222222222222",
+        summary: "Moved the title to the review frame.",
+      },
+    })
+  ).structuredContent as { note: { status: string; fixCommit: string } };
+  expect(ready.note).toMatchObject({ status: "ready", fixCommit: "2222222222222222222222222222222222222222" });
+  // The agent's key belongs to the author, but agents still can't resolve.
+  const agentResolve = await fetch(`http://localhost:3100/api/projects/${projectId}/notes/${note.id}/resolve`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: "{}",
   });
-  await expect(reviewer.page.getByText(/Moved the title/)).toBeVisible({ timeout: 20_000 });
+  expect(agentResolve.status).toBe(403);
+  await expect(reviewer.page.getByText(/Moved the title/).filter({ visible: true }).first()).toBeVisible({ timeout: 20_000 });
+  const resolved = await owner.context.request.post(`/api/projects/${projectId}/notes/${note.id}/resolve`, { data: {} });
+  expect(resolved.ok(), await resolved.text()).toBeTruthy();
+  expect((await resolved.json()).note).toMatchObject({ status: "done", resolvedCommit: "2222222222222222222222222222222222222222" });
   const after = eventsOf(await callMcp(token, "watch", { projectId, since: watched.cursor, wait: 0 }));
   const seenBefore = new Set(watched.events.map((event) => event.id));
   expect(after.events.length).toBeGreaterThan(0);

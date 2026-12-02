@@ -16,7 +16,7 @@ type Token = {
   createdAt: string;
 };
 
-const SCOPE_LABEL = { full: "Claim and resolve", comment: "Comment and claim", read: "Read only" } as const;
+const SCOPE_LABEL = { full: "Full access", comment: "Notes only", read: "Read only" } as const;
 
 export function AgentKeys({ user }: { user: User }) {
   return (

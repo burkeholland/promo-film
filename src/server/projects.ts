@@ -55,7 +55,7 @@ export async function visibleProjects(actor: Actor) {
     .where(
       and(
         inArray(schema.notes.projectId, projects.map((project) => project.id)),
-        ne(schema.notes.status, "resolved"),
+        ne(schema.notes.status, "done"),
       ),
     )
     .groupBy(schema.notes.projectId);
@@ -91,7 +91,7 @@ function cleanRepoPath(value: string | null | undefined): string {
   return clean;
 }
 
-async function insertRevision(
+export async function insertRevision(
   projectId: string,
   revision: GitHubRevision,
 ): Promise<typeof schema.revisions.$inferSelect> {
