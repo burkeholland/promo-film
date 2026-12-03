@@ -18,7 +18,7 @@ export async function pollLiveRevisions(): Promise<number> {
       siteRole: "member",
     };
     try {
-      if ((await refreshProjectRevision(actor, project)).changed) changed += 1;
+      if ((await refreshProjectRevision(actor, project, { onlyFolderChanges: true })).changed) changed += 1;
     } catch (error) {
       console.warn("[revision-poll] could not refresh project", project.id, (error as Error).message);
     }

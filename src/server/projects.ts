@@ -5,6 +5,7 @@ import { id } from "@/server/ids";
 import { HttpError, type Actor } from "@/server/http";
 import {
   branchRevision,
+  changedPaths,
   getRepository,
   type GitHubRevision,
 } from "@/server/github";
@@ -272,9 +273,68 @@ export async function getProjectSnapshot(projectId: string) {
   };
 }
 
+/** True when any of the paths is inside the project's folder. The top folder holds everything. */
+export function touchesFolder(paths: string[], folder: string): boolean {
+  if (!folder) return true;
+  const prefix = `${folder}/`;
+  return paths.some((item) => item === folder || item.startsWith(prefix));
+}
+
+/**
+ * Branch heads already known not to change a project's folder since its active version, so the
+ * poller doesn't ask GitHub to compare the same commits every few seconds.
+ */
+const unchangedHeads = new Map<string, string>();
+
+export interface PushChanges {
+  /** The commit the branch was on before the push. */
+  before: string;
+  /** The commit the push moved the branch to. */
+  after: string;
+  /** Every path the push added, changed or removed, or null when GitHub's list is incomplete. */
+  paths: string[] | null;
+}
+
+/**
+ * Whether moving from the active version to `head` changes anything in the project's folder.
+ * Uses the push's own file list when it describes this exact head, otherwise GitHub's compare
+ * API. Anything uncertain counts as a change, so a version is never silently missed.
+ */
+async function folderChanged(
+  actor: Actor,
+  project: typeof schema.projects.$inferSelect,
+  head: string,
+  push?: PushChanges,
+): Promise<boolean> {
+  if (!project.repoPath) return true;
+  const known = (sha: string) => unchangedHeads.get(project.id) === `${project.activeRevisionId}:${sha}`;
+  if (known(head)) return false;
+  const db = await getDb();
+  const [active] = project.activeRevisionId
+    ? await db
+        .select({ sha: schema.revisions.sha })
+        .from(schema.revisions)
+        .where(eq(schema.revisions.id, project.activeRevisionId))
+        .limit(1)
+    : [];
+  if (!active) return true;
+  if (active.sha === head) return false;
+  // A push's own list only covers before..after. It is enough only when the folder is known to
+  // be unchanged up to `before`; otherwise an earlier lost delivery could hide a change.
+  const pushCovers =
+    push && push.after === head && push.paths && (push.before === active.sha || known(push.before));
+  const paths = pushCovers
+    ? push.paths
+    : await changedPaths(actor, project.repoOwner!, project.repoName!, active.sha, head);
+  if (!paths || touchesFolder(paths, project.repoPath)) return true;
+  unchangedHeads.set(project.id, `${project.activeRevisionId}:${head}`);
+  return false;
+}
+
 export async function refreshProjectRevision(
   actor: Actor,
   project: typeof schema.projects.$inferSelect,
+  options: { onlyFolderChanges?: boolean; push?: PushChanges } = {},
 ) {
   if (project.kind !== "live" || !project.repoOwner || !project.repoName || !project.repoBranch) {
     throw new HttpError(400, "This project does not have a GitHub branch");
@@ -285,6 +345,12 @@ export async function refreshProjectRevision(
     project.repoName,
     project.repoBranch,
   );
+  if (
+    options.onlyFolderChanges &&
+    !(await folderChanged(actor, project, revision.sha, options.push))
+  ) {
+    return { project, revision: null, changed: false };
+  }
   const stored = await insertRevision(project.id, revision);
   if (stored.id === project.activeRevisionId) return { project, revision: stored, changed: false };
   const db = await getDb();

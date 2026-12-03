@@ -3,6 +3,7 @@ import { BrandMark } from "@/components/ui";
 import { signIn } from "@/auth";
 import { devAuthEnabled, env } from "@/server/env";
 import { currentActor } from "@/server/http";
+import { safeNext } from "@/server/safe-next";
 
 function GitHubMark() {
   return (
@@ -12,9 +13,15 @@ function GitHubMark() {
   );
 }
 
-export default async function LoginPage() {
+/** Only a path on this site, so a sign-in link can't send someone elsewhere. */
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const next = safeNext((await searchParams).next);
   const user = await currentActor();
-  if (user) redirect("/");
+  if (user) redirect(next);
   const githubEnabled = Boolean(env().AUTH_GITHUB_ID && env().AUTH_GITHUB_SECRET);
   const devEnabled = devAuthEnabled();
 
@@ -33,7 +40,7 @@ export default async function LoginPage() {
           <form
             action={async () => {
               "use server";
-              await signIn("github", { redirectTo: "/" });
+              await signIn("github", { redirectTo: next });
             }}
           >
             <button className="btn btn-primary btn-block" type="submit" style={{ background: "var(--ink)" }}>
@@ -50,7 +57,7 @@ export default async function LoginPage() {
               "use server";
               await signIn("dev", {
                 login: String(formData.get("login") ?? ""),
-                redirectTo: "/",
+                redirectTo: next,
               });
             }}
           >
