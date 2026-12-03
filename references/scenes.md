@@ -142,7 +142,8 @@ The renderer checks some of this for you. At a dozen moments of every film it op
 - text cut off at the side of a box that clips it (a title too long for its row, a label under
   the next column, or anything past the edge of the desktop);
 - big text (20 px and up: headlines, captions) running off the frame;
-- a caption (`.cap`) over the pointer.
+- a caption (`.cap`) over the pointer;
+- a caption up for less time than its words need, at about 15 characters a second.
 
 Each warning names the text, the box and how many pixels. Fix it in the builder or the scene.
 Text that is meant to be cut (a long path with an ellipsis, a list that scrolls) goes inside an

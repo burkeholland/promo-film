@@ -114,7 +114,7 @@ const TYPES = {
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
 };
-const MOUNTS = [['/film/', join(here, 'film')], ['/stills/', stills]];
+const MOUNTS = [['/film/', join(here, 'film')], ['/lib/', join(here, 'lib')], ['/stills/', stills]];
 
 async function serve() {
   const server = createServer(async (request, response) => {
@@ -208,6 +208,7 @@ async function capture(film, time) {
 // film reports about itself goes to build/info/<scene>.json, where
 // captions.mjs and deliver.mjs read it.
 const linted = new Set();
+const READING_PACE = 15;
 async function warm(film) {
   const { duration, scene } = film.info;
   const check = !linted.has(scene);
@@ -224,6 +225,11 @@ async function warm(film) {
   await capture(film, 0);
   if (!check) return;
   const list = [...warnings].map(([text, time]) => `at ${time.toFixed(2)}s, ${text}`);
+  // A caption needs time to be read, at about 15 characters a second.
+  for (const { from, to, text } of film.info.captions || []) {
+    const up = Math.min(duration, to ?? Infinity) - Math.max(0, from), need = text.length / READING_PACE;
+    if (up + .02 < need) list.push(`at ${from.toFixed(2)}s, the caption "${text.slice(0, 48)}" is up ${up.toFixed(2)} s and needs ${need.toFixed(2)} s at ${READING_PACE} characters a second`);
+  }
   for (const text of list) console.log(`${scene}: warning: ${text}`);
   await mkdir(join(here, 'build', 'info'), { recursive: true });
   await writeFile(join(here, 'build', 'info', `${scene}.json`), `${JSON.stringify({ ...film.info, warnings: list }, null, 2)}\n`);

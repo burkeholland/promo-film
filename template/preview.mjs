@@ -33,9 +33,9 @@
 // one) and Download hands over the newest build/<NAME>*.mp4, so a person can
 // get a file without a terminal. One export runs at a time.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, statSync, watch } from 'node:fs';
-import { appendFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +50,8 @@ const DOOR = Number(options.port);
 // How a front door says it is one of these, and not some other server.
 const HUB = 'promo-film-preview';
 const NOTES = join(here, 'review', 'notes.md');
+const CAPTIONS = join(here, 'review', 'captions.json');
+const SUBMISSIONS = join(here, 'review', 'submissions.json');
 const BUILD = join(here, 'build');
 
 const TYPES = {
@@ -69,7 +71,7 @@ const TYPES = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
 };
-const MOUNTS = [['/film/', join(here, 'film')], ['/media/', join(here, 'assets', 'video')], ['/sounds/', join(here, 'assets', 'sounds')], ['/build/', BUILD]];
+const MOUNTS = [['/film/', join(here, 'film')], ['/lib/', join(here, 'lib')], ['/media/', join(here, 'assets', 'video')], ['/sounds/', join(here, 'assets', 'sounds')], ['/build/', BUILD]];
 
 // Sends a file as it is read. A browser that stops asking (a seek, a closed tab)
 // closes the file, and a file that cannot be read ends the answer instead of
@@ -101,13 +103,22 @@ async function sendFile(request, response, file) {
   stream(response, file, { start, end });
 }
 
-async function body(request) {
+async function body(request, limit = 262144) {
   let text = '';
   for await (const chunk of request) {
     text += chunk;
-    if (text.length > 20000) throw new Error('Too long');
+    if (Buffer.byteLength(text, 'utf8') > limit) {
+      const error = new Error(`Request body exceeds ${limit} bytes.`);
+      error.statusCode = 413;
+      throw error;
+    }
   }
-  return JSON.parse(text);
+  try { return JSON.parse(text); }
+  catch {
+    const error = new Error('Request body is not valid JSON.');
+    error.statusCode = 400;
+    throw error;
+  }
 }
 
 // ------------------------------------------------------------ export
@@ -159,6 +170,130 @@ async function exportState() {
 const json = (response, value, status = 200) => response.writeHead(status, { 'content-type': TYPES['.json'], 'cache-control': 'no-store' }).end(JSON.stringify(value));
 const text = (response, status, words) => response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(words);
 const goTo = (response, where) => response.writeHead(302, { location: where, 'cache-control': 'no-store' }).end();
+
+const record = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const validReviewer = value => typeof value === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(value);
+const validId = value => typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\u0000-\u001f]/.test(value);
+const validText = (value, limit = 5000) => typeof value === 'string' && value.length <= limit;
+const emptyCaptions = () => ({ version: 1, drafts: [] });
+const emptySubmissions = () => ({ version: 1, submissions: [] });
+const reviewerLastSeen = new Map();
+let reviewWrites = Promise.resolve();
+
+function reviewOperation(work) {
+  const result = reviewWrites.then(work, work);
+  reviewWrites = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function writeTextAtomic(file, content) {
+  await mkdir(dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, content, 'utf8');
+    await rename(temporary, file);
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
+  }
+}
+
+async function writeJsonAtomic(file, value) {
+  await writeTextAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function readJson(file, fallback) {
+  try { return JSON.parse(await readFile(file, 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return fallback();
+    throw error;
+  }
+}
+
+async function readCaptionState() {
+  const state = await readJson(CAPTIONS, emptyCaptions);
+  if (!record(state) || state.version !== 1 || !Array.isArray(state.drafts)) throw new Error('review/captions.json has an unsupported format.');
+  return state;
+}
+
+async function readSubmissionState() {
+  const state = await readJson(SUBMISSIONS, emptySubmissions);
+  if (!record(state) || state.version !== 1 || !Array.isArray(state.submissions)) throw new Error('review/submissions.json has an unsupported format.');
+  return state;
+}
+
+async function readNotesText() {
+  let content = '';
+  try { content = await readFile(NOTES, 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  let changed = false;
+  const normalized = content.replace(/^- \[[ x]\] .*(?:\r?\n|$)/gm, line => {
+    const ending = line.endsWith('\r\n') ? '\r\n' : line.endsWith('\n') ? '\n' : '';
+    const item = line.slice(0, line.length - ending.length);
+    if (/<!-- promo-film-id:[a-f0-9-]{36} -->$/.test(item)) return line;
+    changed = true;
+    return `${item} <!-- promo-film-id:${randomUUID()} -->${ending}`;
+  });
+  if (changed) await writeTextAtomic(NOTES, normalized);
+  return normalized;
+}
+
+function normalizeCaptionDraft(value) {
+  if (!record(value)
+    || !validId(value.captionId)
+    || typeof value.scene !== 'string' || value.scene.length > 120
+    || !validId(value.itemId)
+    || !validText(value.originalText) || !validText(value.oldText) || !validText(value.newText)
+    || !Number.isFinite(value.from) || value.from < 0
+    || !Number.isFinite(value.updatedAt) || value.updatedAt < 0
+    || !Number.isInteger(value.revision) || value.revision < 0) return null;
+  return {
+    captionId: value.captionId, scene: value.scene, itemId: value.itemId,
+    originalText: value.originalText, oldText: value.oldText, newText: value.newText,
+    from: value.from, updatedAt: value.updatedAt, revision: value.revision,
+  };
+}
+
+function mergeCaptionDrafts(state, values) {
+  if (!Array.isArray(values) || values.length > 500) return false;
+  for (const value of values) {
+    const draft = normalizeCaptionDraft(value);
+    if (!draft) return false;
+    const at = state.drafts.findIndex(entry => entry.captionId === draft.captionId);
+    const current = state.drafts[at];
+    if (current && (current.updatedAt > draft.updatedAt
+      || (current.updatedAt === draft.updatedAt && current.revision > draft.revision))) continue;
+    if (at < 0) state.drafts.push(draft);
+    else state.drafts[at] = draft;
+  }
+  return true;
+}
+
+function normalizeReviewItem(value) {
+  if (!record(value)
+    || !validId(value.id)
+    || !['comment', 'caption'].includes(value.type)
+    || !Number.isFinite(value.time) || value.time < 0
+    || !Number.isInteger(value.frame) || value.frame < 0
+    || typeof value.scene !== 'string' || !value.scene || value.scene.length > 120
+    || !(value.sceneTime === null || (Number.isFinite(value.sceneTime) && value.sceneTime >= 0))
+    || !validText(value.oldText) || !validText(value.newText)) return null;
+  if (value.type === 'caption' && !validId(value.captionId)) return null;
+  return {
+    id: value.id, type: value.type, time: value.time, frame: value.frame,
+    scene: value.scene, sceneTime: value.sceneTime,
+    oldText: value.oldText, newText: value.newText,
+    ...(value.type === 'caption' ? { captionId: value.captionId } : {}),
+  };
+}
+
+function knownReviewIds(submissions) {
+  return [...new Set(submissions.flatMap(submission => Array.isArray(submission.items) ? submission.items.map(item => item.id) : []))];
+}
+
+function connectedReviewer(reviewer) {
+  return Boolean(reviewer && Date.now() - (reviewerLastSeen.get(reviewer) || 0) < 5000);
+}
 // Only this computer's own pages may talk to a preview: a request has to be
 // addressed to it by its loopback name, and one that changes something has
 // to come from one of its own pages.
@@ -199,17 +334,158 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (path === '/notes' && request.method === 'GET') {
-      const text = existsSync(NOTES) ? await readFile(NOTES, 'utf8') : '';
-      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(text);
+      const content = await reviewOperation(readNotesText);
+      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(content);
       return;
     }
     if (path === '/notes' && request.method === 'POST') {
-      const { line } = await body(request);
-      if (typeof line !== 'string' || !line.trim()) { response.writeHead(400).end(); return; }
-      await mkdir(dirname(NOTES), { recursive: true });
-      if (!existsSync(NOTES)) await writeFile(NOTES, '# Review notes\n\nOne line per note: the time in the cut, the frame, the scene and its own time. Tick a box when its note is done.\n\n');
-      await appendFile(NOTES, `- [ ] ${line.replace(/\s+/g, ' ').trim()}\n`);
-      response.writeHead(204).end();
+      const input = await body(request, 20000);
+      if (!record(input) || !validText(input.line, 1000) || !input.line.trim()
+        || !validId(input.id)) return json(response, { error: 'A note needs text and a stable id.' }, 400);
+      const result = await reviewOperation(async () => {
+        let content = await readNotesText();
+        const marker = `<!-- promo-film-id:${input.id} -->`;
+        if (content.includes(marker)) return { id: input.id, duplicate: true };
+        if (!content) content = '# Review notes\n\nOne line per note: the time in the cut, the frame, the scene and its own time. Tick a box when its note is done. Each note has a hidden id for submission.\n\n';
+        const line = input.line.replace(/\s+/g, ' ').trim();
+        content += `${content.endsWith('\n') ? '' : '\n'}- [ ] ${line} ${marker}\n`;
+        await writeTextAtomic(NOTES, content);
+        return { id: input.id, duplicate: false };
+      });
+      return json(response, result, result.duplicate ? 200 : 201);
+    }
+    if (path === '/review/state' && request.method === 'GET') {
+      const reviewer = url.searchParams.get('reviewer');
+      if (reviewer && !validReviewer(reviewer)) return json(response, { error: 'Invalid reviewer id.' }, 400);
+      const state = await reviewOperation(async () => {
+        const [captions, submissions] = await Promise.all([readCaptionState(), readSubmissionState()]);
+        const visible = reviewer
+          ? submissions.submissions.filter(item => item.reviewer === reviewer || item.reviewer === null)
+          : submissions.submissions;
+        return {
+          drafts: captions.drafts,
+          submissions: visible,
+          knownItemIds: knownReviewIds(submissions.submissions),
+          connected: connectedReviewer(reviewer),
+        };
+      });
+      return json(response, state);
+    }
+    if (path === '/review/drafts' && request.method === 'POST') {
+      const input = await body(request);
+      if (!record(input)) return json(response, { error: 'Caption drafts must be an object.' }, 400);
+      const state = await reviewOperation(async () => {
+        const captions = await readCaptionState();
+        if (!mergeCaptionDrafts(captions, input.drafts)) return null;
+        await writeJsonAtomic(CAPTIONS, captions);
+        return captions;
+      });
+      if (!state) return json(response, { error: 'Invalid caption draft data.' }, 400);
+      return json(response, { saved: true, drafts: state.drafts });
+    }
+    if (path === '/review/submit' && request.method === 'POST') {
+      const input = await body(request);
+      if (!record(input) || !validId(input.submissionId)
+        || !(input.reviewer === null || validReviewer(input.reviewer))
+        || !Array.isArray(input.items) || input.items.length < 1 || input.items.length > 200) {
+        return json(response, { error: 'A review submission needs an id, reviewer and 1-200 items.' }, 400);
+      }
+      const items = input.items.map(normalizeReviewItem);
+      if (items.some(item => !item) || new Set(items.map(item => item.id)).size !== items.length) {
+        return json(response, { error: 'Review items need unique ids, locations and old/new text.' }, 400);
+      }
+      const result = await reviewOperation(async () => {
+        const captions = await readCaptionState();
+        if (input.drafts !== undefined && !mergeCaptionDrafts(captions, input.drafts)) return null;
+        const state = await readSubmissionState();
+        const existing = state.submissions.find(item => item.id === input.submissionId);
+        if (existing) return { submission: existing, duplicate: true, state };
+        const previouslyStored = new Set(knownReviewIds(state.submissions));
+        const fresh = items.filter(item => !previouslyStored.has(item.id));
+        if (!fresh.length) return { submission: null, duplicate: true, state };
+        const submission = {
+          id: input.submissionId, reviewer: input.reviewer, status: 'queued',
+          createdAt: new Date().toISOString(), items: fresh,
+        };
+        state.submissions.push(submission);
+        await writeJsonAtomic(CAPTIONS, captions);
+        await writeJsonAtomic(SUBMISSIONS, state);
+        return { submission, duplicate: false, state };
+      });
+      if (!result) return json(response, { error: 'Invalid caption draft data.' }, 400);
+      return json(response, {
+        accepted: true, duplicate: result.duplicate, submission: result.submission,
+        knownItemIds: knownReviewIds(result.state.submissions),
+        connected: connectedReviewer(input.reviewer),
+      }, result.duplicate ? 200 : 201);
+    }
+    if (path === '/review/queue' && request.method === 'GET') {
+      const reviewer = url.searchParams.get('reviewer');
+      if (!reviewer || !validReviewer(reviewer)) return json(response, { error: 'A valid reviewer id is required.' }, 400);
+      reviewerLastSeen.set(reviewer, Date.now());
+      const state = await reviewOperation(async () => {
+        const submissions = await readSubmissionState();
+        return submissions.submissions.filter(item => item.status === 'queued' && (item.reviewer === reviewer || item.reviewer === null));
+      });
+      return json(response, { name: slug, submissions: state });
+    }
+    if (path === '/review/claim' && request.method === 'POST') {
+      const input = await body(request, 20000);
+      if (!record(input) || !validReviewer(input.reviewer) || !validId(input.submissionId)) return json(response, { error: 'A valid reviewer and submission id are required.' }, 400);
+      const result = await reviewOperation(async () => {
+        const state = await readSubmissionState();
+        const submission = state.submissions.find(item => item.id === input.submissionId);
+        if (!submission) return { status: 404 };
+        if (submission.status !== 'queued' || (submission.reviewer !== null && submission.reviewer !== input.reviewer)) return { status: 409, current: submission };
+        submission.reviewer = input.reviewer;
+        submission.status = 'sending';
+        submission.claimedAt = new Date().toISOString();
+        await writeJsonAtomic(SUBMISSIONS, state);
+        return { status: 200, submission };
+      });
+      return result.status === 200
+        ? json(response, { claimed: true, submission: result.submission })
+        : json(response, { claimed: false, status: result.current?.status ?? 'not_found' }, result.status);
+    }
+    if (path === '/review/complete' && request.method === 'POST') {
+      const input = await body(request, 20000);
+      if (!record(input) || !validReviewer(input.reviewer) || !validId(input.submissionId) || !validText(input.messageId, 200)) {
+        return json(response, { error: 'A delivery receipt needs a reviewer, submission id and message id.' }, 400);
+      }
+      const result = await reviewOperation(async () => {
+        const state = await readSubmissionState();
+        const submission = state.submissions.find(item => item.id === input.submissionId);
+        if (!submission) return { status: 404 };
+        if (submission.status !== 'sending' || submission.reviewer !== input.reviewer) return { status: 409 };
+        submission.status = 'sent';
+        submission.messageId = input.messageId;
+        submission.sentAt = new Date().toISOString();
+        await writeJsonAtomic(SUBMISSIONS, state);
+        return { status: 200, submission };
+      });
+      return result.status === 200
+        ? json(response, { sent: true, submission: result.submission })
+        : json(response, { error: result.status === 404 ? 'Submission not found.' : 'Submission is not owned by this delivery.' }, result.status);
+    }
+    if (path === '/review/fail' && request.method === 'POST') {
+      const input = await body(request, 20000);
+      if (!record(input) || !validReviewer(input.reviewer) || !validId(input.submissionId) || !validText(input.error, 1000)) {
+        return json(response, { error: 'A delivery failure needs a reviewer, submission id and error.' }, 400);
+      }
+      const result = await reviewOperation(async () => {
+        const state = await readSubmissionState();
+        const submission = state.submissions.find(item => item.id === input.submissionId);
+        if (!submission) return { status: 404 };
+        if (submission.status !== 'sending' || submission.reviewer !== input.reviewer) return { status: 409 };
+        submission.status = 'failed';
+        submission.error = input.error;
+        submission.failedAt = new Date().toISOString();
+        await writeJsonAtomic(SUBMISSIONS, state);
+        return { status: 200, submission };
+      });
+      return result.status === 200
+        ? json(response, { sent: false, submission: result.submission })
+        : json(response, { error: result.status === 404 ? 'Submission not found.' : 'Submission is not owned by this delivery.' }, result.status);
       return;
     }
     if (path === '/export' && request.method === 'GET') return json(response, await exportState());
@@ -225,7 +501,7 @@ const server = createServer(async (request, response) => {
     if (!existsSync(file) && iconName(file)) await fetchIcon(iconName(file));
     await sendFile(request, response, file);
   } catch (error) {
-    if (!response.headersSent) response.writeHead(500);
+    if (!response.headersSent) return text(response, error.statusCode || 500, String(error.message || error));
     response.end(String(error.message || error));
   }
 });

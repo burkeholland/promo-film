@@ -6,6 +6,7 @@
 // nothing moves still renders from a single picture.
 import { DH, DW, NS, h, place, px } from './kit.mjs';
 import { random } from './motion.mjs';
+import { withCaptionIds } from '../lib/caption-ids.mjs';
 
 export const BOARD = '#0d1117';
 export const INK = '#e6edf3';
@@ -103,35 +104,42 @@ export function arrive(node, t, start, dur, ease, dx = 0, dy = 0) {
 // ---------------------------------------------------------------- captions
 // Words on screen for a film with no voice: a dark pill near the foot of the
 // frame, fixed there while the camera moves. Each caption is
-// { from, to, parts }: it fades up at `from` and away at `to`. A part is a
-// string, or [text, at] for words that stay dim until `at`, so a line can
-// build in step with what the app does.
+// { from, to, parts }: it cuts on at `from` and off at `to` (or when the
+// next caption comes on), like subtitles, with no fade. A part is a string,
+// or [text, at] for words that stay dim until `at`, so a line can build in
+// step with what the app does.
 export function buildCaptions(captions) {
   // Kept for captions.mjs, which writes them as the video's SRT when there is
-  // no voice to transcribe.
+  // no voice to transcribe. They carry the times the pill is really on.
   window.__captions ||= [];
-  for (const { from, to, parts } of captions) {
-    window.__captions.push({ from, to: Number.isFinite(to) ? to : null, text: parts.map(part => [part].flat()[0]).join('').replace(/\s+/g, ' ').trim() });
-  }
-  const built = captions.map(({ from, to, parts, left }) => {
+  const scene = new URLSearchParams(location.search).get('scene') || 'scene';
+  const records = [];
+  const built = captions.map(({ id, from, to, parts, left, bottom }) => {
     const node = h('div', 'cap', document.body);
-    // left moves a caption's middle off the frame's middle (a CSS length).
+    // left moves a caption's middle off the frame's middle (a CSS length), and
+    // bottom moves the pill up or down, to clear what a shot needs to show.
     if (left) node.style.left = left;
+    if (bottom) node.style.bottom = bottom;
+    node.style.transform = 'translate(-50%, 0)';
     const spans = parts.map(part => {
       const [text, at = -Infinity] = [part].flat();
       return { span: h('span', null, node, text), at };
     });
-    return { node, spans, from, to };
+    // One caption at a time: the next one coming on takes this one off, and a
+    // short gap before it is closed so the line swaps instead of blinking.
+    const next = Math.min(...captions.map(c => c.from).filter(f => f > from));
+    const stop = Number.isFinite(to) ? to : Infinity;
+    const end = next - stop < .6 ? next : stop;
+    records.push({ id, from, to: end, text: parts.map(part => [part].flat()[0]).join('').replace(/\s+/g, ' ').trim() });
+    return { node, spans, from, end };
   });
-  const ease = u => 1 - (1 - u) ** 3;
+  window.__captions.push(...withCaptionIds(scene, records, window.__captions));
   return t => {
-    for (const { node, spans, from, to } of built) {
-      const u = Math.min(ease(Math.min(1, Math.max(0, (t - from) / .35))), 1 - Math.min(1, Math.max(0, (t - to) / .25)));
-      node.style.visibility = u > 0 ? 'visible' : 'hidden';
-      if (!(u > 0)) continue;
-      node.style.opacity = u;
-      node.style.transform = `translate(-50%, ${px((1 - ease(Math.min(1, Math.max(0, (t - from) / .35)))) * 10)})`;
-      for (const { span, at } of spans) span.style.opacity = .32 + .68 * Math.min(1, Math.max(0, (t - at) / .3));
+    for (const { node, spans, from, end } of built) {
+      const on = t >= from && t < end;
+      node.style.visibility = on ? 'visible' : 'hidden';
+      if (!on) continue;
+      for (const { span, at } of spans) span.style.opacity = t >= at ? 1 : .32;
     }
   };
 }

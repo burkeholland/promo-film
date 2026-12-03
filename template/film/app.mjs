@@ -7,15 +7,20 @@ import {
   h, icon, image, label, logo, mark, panelIcon, place, px, rect, value,
 } from './kit.mjs';
 
-export const NAV = [['plus', 'New'], ['git-pull-request', 'Pull requests'], ['circle-dot', 'Issues'], ['calendar-check-2', 'Automations'], ['blocks', 'Customize'], ['ellipsis', 'More']];
+// As SidebarNavSection.tsx lists them. `More` only shows when someone has hidden a row.
+export const NAV = [['plus', 'New'], ['git-pull-request', 'Pull requests'], ['circle-dot', 'Issues'], ['layout-dashboard', 'Dashboards'], ['calendar-check-2', 'Automations'], ['blocks', 'Customize']];
 export const NAV_TOP = 68.5;
 // The reference screenshot had a seventh nav row (an internal feature, left
 // out here), so everything below the nav moves up by the rows that are gone.
 const NAV_LIFT = 32 * (7 - NAV.length);
 // The last two rows sit about 2 px further left in the reference screenshot.
 // The sidebar's projects. Use sample names for a video that must not show real ones.
-export const PROJECTS = [['message-circle', 'Chats'], ['folder-open', 'handoff-bench'], ['folder', 'local-auto'], ['folder', 'markdoc', -1.92], ['folder', 'fledglingv3', -1.92]];
-export const PROJECTS_TOP = 336.5 - NAV_LIFT;
+export const PROJECTS = [['folder-open', 'handoff-bench'], ['folder', 'local-auto'], ['folder', 'markdoc', -1.92], ['folder', 'fledglingv3', -1.92]];
+// Sections under the nav, as SidebarContent.tsx stacks them: Canvases (empty), Projects, Sessions.
+// DRAWN: where those sections sit is from current source and a later film's references, not measured from the live app.
+const SECTION_TOP = 316.68 - NAV_LIFT;
+const CANVASES_H = 76;
+export const PROJECTS_TOP = 336.5 - NAV_LIFT + CANVASES_H;
 const SUGGESTIONS = [
   ['file-text', 'Summarize this project for someone', 'new to the team.'],
   ['shield-check', 'Scan for security vulnerabilities and', 'fix them.'],
@@ -153,9 +158,12 @@ function buildSidebar(ui, active, session, projects) {
   navHover.style.visibility = 'hidden';
   const navActive = place(h('div', 'navhl', ui), 8, NAV_TOP + 32 * active, 262, 32);
   NAV.forEach(([name, text], i) => navRow(ui, name, text, NAV_TOP + 32 * i));
-  label(ui, 'Projects', 16, 316.68 - NAV_LIFT, { size: 12, line: 16, color: MUTED });
-  icon(ui, 'filter-list', 216.3, 314.24 - NAV_LIFT, 16, ICON_INK);
-  icon(ui, 'plus', 243.86, 314.64 - NAV_LIFT, 16, ICON_INK);
+  const sectionHead = (text, y) => label(ui, text, 16, y, { size: 12, line: 16, color: MUTED });
+  sectionHead('Canvases', SECTION_TOP);
+  label(ui, 'No canvases opened yet', 16, SECTION_TOP + 28, { color: MUTED });
+  sectionHead('Projects', SECTION_TOP + CANVASES_H);
+  icon(ui, 'filter-list', 216.3, SECTION_TOP + CANVASES_H - 2.44, 16, ICON_INK);
+  icon(ui, 'plus', 243.86, SECTION_TOP + CANVASES_H - 2.04, 16, ICON_INK);
   let side = null, below = [], closed = null, opened = null;
   projects.forEach(([name, text, dx], i) => {
     const top = PROJECTS_TOP + 32 * i;
@@ -167,6 +175,8 @@ function buildSidebar(ui, active, session, projects) {
       side = sessionRow(ui, session.name, top + 32);
     }
   });
+  const sessionsTop = PROJECTS_TOP + 32 * projects.length + 16;
+  below.push(sectionHead('Sessions', sessionsTop), ...navRow(ui, 'message-circle', 'Chats', sessionsTop + 20));
   image(ui, 'avatar', 'assets/avatar.png', 10.86, H - 32.28, 20, 20);
   label(ui, USER, 39.5, H - 31.8);
   icon(ui, 'message-circle-heart', 215.96, H - 29.64, 16, ICON_INK);
@@ -189,7 +199,8 @@ export const navRect = i => ({ x: 8, y: NAV_TOP + 32 * i, w: 262, h: 32 });
 // ---------------------------------------------------------------- home
 // The new session page: the big mark, the composer and three suggestions.
 // `page` is a layer of its own so a scene can swap it for another page.
-export function buildHome(ui, { chip: chipText = DEFAULT_CHIP, prompt = '', project = 'local-auto', branch = 'master', mode = INTERACTIVE.label } = {}) {
+// `workspace` is the row's second item: New worktree, or { label: 'Current checkout', icon: 'folder-git-2' }.
+export function buildHome(ui, { chip: chipText = DEFAULT_CHIP, prompt = '', project = 'local-auto', branch = 'master', mode = INTERACTIVE.label, workspace = null } = {}) {
   const page = h('div', 'layer', ui);
   // (cx, cy) is the composer's top left corner, centered in the content area.
   const cx = W / 2 - 243.5, cy = H / 2 - 61;
@@ -204,10 +215,14 @@ export function buildHome(ui, { chip: chipText = DEFAULT_CHIP, prompt = '', proj
   const base = name.offsetWidth;
   name.textContent = project;
   const dx = name.offsetWidth - base;
-  icon(ctx, 'split', 111.76 + dx, 68.43, 12, MUTED).style.transform = 'rotate(90deg)';
-  label(ctx, 'New worktree', 130.28 + dx, 66.5, small);
-  icon(ctx, 'git-branch', 223.44 + dx, 68.43, 12, MUTED);
-  label(ctx, branch, 239.3 + dx, 66.6, small);
+  const kind = icon(ctx, workspace?.icon ?? 'split', 111.76 + dx, 68.43, 12, MUTED);
+  if (!workspace) kind.style.transform = 'rotate(90deg)';
+  const kindName = label(ctx, 'New worktree', 130.28 + dx, 66.5, small);
+  const kindBase = kindName.offsetWidth;
+  if (workspace) kindName.textContent = workspace.label;
+  const dk = kindName.offsetWidth - kindBase;
+  icon(ctx, 'git-branch', 223.44 + dx + dk, 68.43, 12, MUTED);
+  label(ctx, branch, 239.3 + dx + dk, 66.6, small);
 
   // Children of the composer box sit inside its 1px border.
   const composer = place(h('div', 'composer', page), cx, cy, 766, 96);

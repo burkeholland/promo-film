@@ -113,7 +113,7 @@ export function rect(node, origin = { x: 0, y: 0 }) {
 
 // ---------------------------------------------------------------- assets
 export const sources = {};
-const BASE_ICONS = ['search', 'chevron-left', 'chevron-right', 'plus', 'git-pull-request', 'circle-dot', 'calendar-check-2', 'workflow', 'blocks', 'ellipsis', 'filter-list', 'message-circle', 'folder-open', 'folder', 'message-circle-heart', 'settings', 'file-text', 'shield-check', 'zap', 'mic', 'arrow-up', 'git-branch', 'split', 'check'];
+const BASE_ICONS = ['search', 'chevron-left', 'chevron-right', 'plus', 'git-pull-request', 'circle-dot', 'layout-dashboard', 'folder-git-2', 'calendar-check-2', 'workflow', 'blocks', 'ellipsis', 'filter-list', 'message-circle', 'folder-open', 'folder', 'message-circle-heart', 'settings', 'file-text', 'shield-check', 'zap', 'mic', 'arrow-up', 'git-branch', 'split', 'check'];
 const fetchText = async url => {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Could not load ${url}`);

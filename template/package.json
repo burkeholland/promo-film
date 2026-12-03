@@ -4,12 +4,13 @@
   "description": "An app promo film: scenes drawn in HTML, rendered with Edge and ffmpeg.",
   "scripts": {
     "preview": "node preview.mjs",
-    "test:preview": "node --test tests/preview-download.test.mjs",
+    "test:preview": "node --test tests/preview-download.test.mjs tests/preview-review.test.mjs tests/onscreen.test.mjs tests/caption-ids.test.mjs",
     "words": "python tools/transcribe.py",
     "storyboard": "node render.mjs --all --sheet",
     "draft": "node deliver.mjs --draft",
     "final": "node deliver.mjs",
     "deliver": "node deliver.mjs",
+    "publish": "node publish.mjs",
     "madeup": "node tools/madeup.mjs"
   }
 }
