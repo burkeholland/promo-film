@@ -194,6 +194,44 @@ export async function commitRevision(
   }
 }
 
+/** GitHub's compare API lists at most this many files; a full page may be missing some. */
+const COMPARE_FILE_LIMIT = 300;
+
+/**
+ * Paths changed between two commits on a branch, including the old name of renamed files.
+ * Null when GitHub can't give a complete answer (force push, too many files, API error), so
+ * callers should treat the change as touching everything.
+ */
+export async function changedPaths(
+  actor: Actor,
+  owner: string,
+  repo: string,
+  base: string,
+  head: string,
+): Promise<string[] | null> {
+  if (mockEnabled()) {
+    const mocked = process.env.GITHUB_MOCK_CHANGED_PATHS;
+    return mocked === undefined ? null : mocked.split(",").filter(Boolean);
+  }
+  try {
+    const client = await octokitFor(actor.id);
+    const { data } = await client.repos.compareCommitsWithBasehead({
+      owner,
+      repo,
+      basehead: `${base}...${head}`,
+      per_page: 1,
+    });
+    if (data.status !== "ahead" && data.status !== "identical") return null;
+    const files = data.files ?? [];
+    if (files.length >= COMPARE_FILE_LIMIT) return null;
+    return files.flatMap((file) =>
+      file.previous_filename ? [file.filename, file.previous_filename] : [file.filename],
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function commitExists(
   actor: Actor,
   project: { repoOwner: string | null; repoName: string | null },

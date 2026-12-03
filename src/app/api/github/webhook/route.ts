@@ -14,5 +14,8 @@ export const POST = route(async (request) => {
     throw new HttpError(400, "Invalid GitHub webhook JSON");
   }
   const refreshed = await receivePush(payload as Parameters<typeof receivePush>[0]);
-  return json({ refreshed: refreshed.length });
+  return json({
+    refreshed: refreshed.length,
+    changed: refreshed.filter((item) => item.changed).length,
+  });
 });

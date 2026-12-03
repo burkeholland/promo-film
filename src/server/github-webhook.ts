@@ -19,15 +19,54 @@ export function verifyWebhookSignature(bytes: Uint8Array, signature: string | nu
   }
 }
 
-export async function receivePush(payload: {
+/** GitHub puts at most this many commits in a push payload. */
+const PUSH_COMMIT_LIMIT = 20;
+const ZERO_SHA = /^0{40}$/;
+
+interface PushPayload {
   ref?: string;
+  before?: string;
+  after?: string;
+  created?: boolean;
+  deleted?: boolean;
+  forced?: boolean;
   repository?: { name?: string; owner?: { login?: string } };
-}) {
+  commits?: Array<{ added?: string[]; modified?: string[]; removed?: string[] }>;
+}
+
+/**
+ * Every path a push touched, from its commit list. Null when that list can't be trusted to be
+ * complete: missing, at GitHub's commit cap, a new branch or a force push.
+ */
+export function pushedPaths(payload: PushPayload): string[] | null {
+  const commits = payload.commits;
+  if (!Array.isArray(commits) || !commits.length || commits.length >= PUSH_COMMIT_LIMIT) return null;
+  if (payload.created || payload.forced || !payload.before || ZERO_SHA.test(payload.before)) {
+    return null;
+  }
+  const paths = new Set<string>();
+  for (const commit of commits) {
+    for (const list of [commit.added, commit.modified, commit.removed]) {
+      if (!Array.isArray(list)) return null;
+      for (const item of list) paths.add(item);
+    }
+  }
+  return [...paths];
+}
+
+export async function receivePush(payload: PushPayload) {
   const repoOwner = payload.repository?.owner?.login?.toLowerCase();
   const repoName = payload.repository?.name?.toLowerCase();
   if (!repoOwner || !repoName || !payload.ref?.startsWith("refs/heads/")) {
     throw new HttpError(400, "Invalid GitHub push payload");
   }
+  // A deleted branch has nothing to preview.
+  if (payload.deleted) return [];
+  const after = payload.after?.toLowerCase();
+  const push =
+    after && /^[0-9a-f]{40}$/.test(after)
+      ? { before: (payload.before ?? "").toLowerCase(), after, paths: pushedPaths(payload) }
+      : undefined;
   const branch = payload.ref.slice("refs/heads/".length);
   const db = await getDb();
   const matches = await db
@@ -56,7 +95,7 @@ export async function receivePush(payload: {
       siteRole: "member",
     };
     try {
-      refreshed.push(await refreshProjectRevision(actor, project));
+      refreshed.push(await refreshProjectRevision(actor, project, { onlyFolderChanges: true, push }));
     } catch (error) {
       // One owner's lapsed GitHub grant must not stop the other projects on this branch.
       console.warn("[webhook] could not refresh project", project.id, (error as Error).message);

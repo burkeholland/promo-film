@@ -2,9 +2,9 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDb, getDb, schema } from "@/server/db";
 import { listEvents, parseEventCursor } from "@/server/events";
-import { receivePush } from "@/server/github-webhook";
+import { pushedPaths, receivePush } from "@/server/github-webhook";
 import type { Actor } from "@/server/http";
-import { createProject, visibleProjects } from "@/server/projects";
+import { createProject, touchesFolder, visibleProjects } from "@/server/projects";
 import { createNote } from "@/server/review";
 import { contentDisposition } from "@/app/api/cuts/[id]/route";
 import { pollLiveRevisions } from "../../server/revision-poll";
@@ -164,6 +164,89 @@ describe("events, project scope and uniqueness", () => {
       delete process.env.GITHUB_MOCK_SHA;
     }
   });
+
+  it("adds a version only for projects whose folder the push changed", async () => {
+    const db = await getDb();
+    const active = async (projectId: string) =>
+      (await db.select().from(schema.projects).where(eq(schema.projects.id, projectId)))[0]
+        .activeRevisionId;
+    const shaOf = async (projectId: string) =>
+      (
+        await db
+          .select({ sha: schema.revisions.sha })
+          .from(schema.revisions)
+          .where(eq(schema.revisions.id, (await active(projectId))!))
+      )[0].sha;
+    let head = "";
+    const push = (
+      sha: string,
+      commits: Array<{ added?: string[]; modified?: string[]; removed?: string[] }>,
+      before = head,
+    ) => {
+      process.env.GITHUB_MOCK_SHA = sha;
+      head = sha;
+      return receivePush({
+        ref: "refs/heads/main",
+        before,
+        after: sha,
+        repository: { name: "promo-film", owner: { login: "github" } },
+        commits: commits.map((commit) => ({ added: [], modified: [], removed: [], ...commit })),
+      });
+    };
+    try {
+      head = await shaOf(second);
+      const secondBefore = await active(second);
+      const elsewhere = await push("5".repeat(40), [{ modified: ["videos/other/film/edit.mjs"] }]);
+      expect(elsewhere.find((item) => item.project.id === first)?.changed).toBe(true);
+      expect(elsewhere.find((item) => item.project.id === second)?.changed).toBe(false);
+      expect(await active(second)).toBe(secondBefore);
+
+      // "videos/launch-2" shares a prefix but is a different folder.
+      const lookalike = await push("6".repeat(40), [{ added: ["videos/launch-2/a.txt"] }]);
+      expect(lookalike.find((item) => item.project.id === second)?.changed).toBe(false);
+
+      const inside = await push("7".repeat(40), [
+        { modified: ["README.md"] },
+        { removed: ["videos/launch/film/scenes/old.html"] },
+      ]);
+      expect(inside.every((item) => item.changed)).toBe(true);
+      expect(await active(second)).not.toBe(secondBefore);
+
+      // A full page of commits may be missing some, so GitHub's compare list decides.
+      const many = Array.from({ length: 20 }, () => ({ modified: ["notes.md"] }));
+      process.env.GITHUB_MOCK_CHANGED_PATHS = "notes.md,videos/launch/assets/voice.wav";
+      expect((await push("8".repeat(40), many)).every((item) => item.changed)).toBe(true);
+      process.env.GITHUB_MOCK_CHANGED_PATHS = "notes.md";
+      const skipped = await push("9".repeat(40), many);
+      expect(skipped.find((item) => item.project.id === second)?.changed).toBe(false);
+
+      // A lost delivery left the branch further ahead than the active version, so this push's
+      // own list (outside the folder) isn't enough: the compare from the active version decides.
+      process.env.GITHUB_MOCK_CHANGED_PATHS = "videos/launch/film/edit.mjs,notes.md";
+      const afterLost = await push("a".repeat(40), [{ modified: ["notes.md"] }], "b".repeat(40));
+      expect(afterLost.find((item) => item.project.id === second)?.changed).toBe(true);
+    } finally {
+      delete process.env.GITHUB_MOCK_SHA;
+      delete process.env.GITHUB_MOCK_CHANGED_PATHS;
+    }
+  });
+
+  it("can't trust a push's file list when it is capped, forced or starts a branch", () => {
+    const base = {
+      ref: "refs/heads/main",
+      before: "1".repeat(40),
+      commits: [{ added: ["a"], modified: ["b"], removed: ["a"] }],
+    };
+    expect(pushedPaths(base)).toEqual(["a", "b"]);
+    expect(pushedPaths({ ...base, forced: true })).toBeNull();
+    expect(pushedPaths({ ...base, created: true })).toBeNull();
+    expect(pushedPaths({ ...base, before: "0".repeat(40) })).toBeNull();
+    expect(pushedPaths({ ...base, commits: undefined })).toBeNull();
+    expect(pushedPaths({ ...base, commits: Array(20).fill(base.commits[0]) })).toBeNull();
+    expect(touchesFolder(["anything"], "")).toBe(true);
+    expect(touchesFolder(["videos/launch"], "videos/launch")).toBe(true);
+    expect(touchesFolder(["videos/launcher/x"], "videos/launch")).toBe(false);
+  });
 });
 
 describe("revision poll", () => {
@@ -185,6 +268,41 @@ describe("revision poll", () => {
       expect(after.activeRevisionId).not.toBe(open.activeRevisionId);
     } finally {
       delete process.env.GITHUB_MOCK_SHA;
+    }
+  });
+
+  it("skips a branch move that leaves an open project's folder alone", async () => {
+    const db = await getDb();
+    const [folder] = await db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.repoPath, "videos/launch"));
+    await db.insert(schema.presence).values({
+      projectId: folder.id,
+      userId: folder.ownerId,
+      sessionId: "poll-folder",
+      seenAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const activeNow = async () =>
+      (await db.select().from(schema.projects).where(eq(schema.projects.id, folder.id)))[0]
+        .activeRevisionId;
+    const start = await activeNow();
+    // The v2 project polled above is still at "4"s, so only the folder project can move.
+    process.env.GITHUB_MOCK_SHA = "4".repeat(40);
+    process.env.GITHUB_MOCK_CHANGED_PATHS = "videos/other/film/edit.mjs";
+    try {
+      expect(await pollLiveRevisions()).toBe(0);
+      expect(await activeNow()).toBe(start);
+      process.env.GITHUB_MOCK_CHANGED_PATHS = "videos/launch/film/edit.mjs";
+      // Remembered as unchanged for this head, so it isn't compared again.
+      expect(await pollLiveRevisions()).toBe(0);
+      process.env.GITHUB_MOCK_SHA = "c".repeat(40);
+      expect(await pollLiveRevisions()).toBeGreaterThanOrEqual(1);
+      expect(await activeNow()).not.toBe(start);
+    } finally {
+      delete process.env.GITHUB_MOCK_SHA;
+      delete process.env.GITHUB_MOCK_CHANGED_PATHS;
     }
   });
 });
