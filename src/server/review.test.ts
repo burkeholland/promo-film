@@ -26,6 +26,7 @@ const actor = (id: string, login: string, agent: string | null = null): Actor =>
   tokenId: agent ? `token-${id}` : null,
   scope: agent ? "full" : null,
   projectIds: null,
+  siteRole: "creator",
 });
 
 describe("review permissions, claims, and frame metadata", () => {

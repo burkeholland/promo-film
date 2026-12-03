@@ -15,6 +15,7 @@ export async function pollLiveRevisions(): Promise<number> {
       tokenId: null,
       scope: null,
       projectIds: null,
+      siteRole: "member",
     };
     try {
       if ((await refreshProjectRevision(actor, project)).changed) changed += 1;

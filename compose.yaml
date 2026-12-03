@@ -34,7 +34,7 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-local-compose-secret-replace-before-use}
       AUTH_GITHUB_ID: ${AUTH_GITHUB_ID:-not-configured}
       AUTH_GITHUB_SECRET: ${AUTH_GITHUB_SECRET:-not-configured}
-      PROMO_ALLOWED_GITHUB_ORGS: github,microsoft
+      PROMO_ADMIN_LOGINS: ${PROMO_ADMIN_LOGINS:-burkeholland}
       DATABASE_URL: postgres://promo:local-only-password@db:5432/promo_studio
       PROMO_VIDEO_STORAGE: disk
     ports:

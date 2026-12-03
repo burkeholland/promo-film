@@ -92,6 +92,7 @@ export type Member = {
   name: string | null;
   image: string | null;
   role: string;
+  lastSignInAt?: string | null;
 };
 export type CaptionEdit = {
   id: string;

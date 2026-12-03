@@ -32,8 +32,17 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
+import {
+  INVITE_ROLES,
+  PeoplePicker,
+  ROLE_LABELS,
+  type InviteRole,
+  type Person,
+  type ProjectRole,
+} from "@/components/people-picker";
 import {
   BotFace,
   CheckView,
@@ -185,6 +194,9 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const [presence, setPresence] = useState<Presence[]>([]);
   const [captions, setCaptions] = useState<CaptionEdit[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [myRole, setMyRole] = useState<ProjectRole>("reviewer");
+  const [invitee, setInvitee] = useState<Person | null>(null);
+  const [inviteRole, setInviteRole] = useState<InviteRole>("reviewer");
   const [mode, setMode] = useState<"note" | "caption">("note");
   const [noteBody, setNoteBody] = useState("");
   const [captionBefore, setCaptionBefore] = useState("");
@@ -283,10 +295,11 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   }, [projectId, user.id]);
 
   const loadMembers = useCallback(async () => {
-    const data = await api<{ members: Member[] }>(
+    const data = await api<{ members: Member[]; role: ProjectRole }>(
       `/api/projects/${projectId}/members`,
     );
     setMembers(data.members);
+    setMyRole(data.role);
   }, [projectId]);
 
   useEffect(() => {
@@ -591,24 +604,46 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
 
   async function addMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    // React clears currentTarget once the handler yields, so keep the element before any await.
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    const login = String(form.get("login") ?? "").trim();
+    if (!invitee) return;
+    const { login } = invitee;
     setAddingMember(true);
     try {
       await api(`/api/projects/${projectId}/members`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ login, role: "reviewer" }),
+        body: JSON.stringify({ login, role: inviteRole }),
       });
-      formElement.reset();
+      setInvitee(null);
       await loadMembers();
-      toast(`Added ${login} as a reviewer`);
+      toast(`Added ${login} as ${inviteRole === "editor" ? "an editor" : `a ${inviteRole}`}`);
     } catch (reason) {
       toast(message(reason), "error");
     } finally {
       setAddingMember(false);
+    }
+  }
+
+  async function changeMemberRole(member: Member, role: InviteRole) {
+    try {
+      await api(`/api/projects/${projectId}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ login: member.login, role }),
+      });
+      await loadMembers();
+      toast(`${member.login} is now ${role === "editor" ? "an editor" : `a ${role}`}`);
+    } catch (reason) {
+      toast(message(reason), "error");
+    }
+  }
+
+  async function removeMember(member: Member) {
+    try {
+      await api(`/api/projects/${projectId}/members/${member.id}`, { method: "DELETE" });
+      await loadMembers();
+      toast(`Removed ${member.login}`);
+    } catch (reason) {
+      toast(message(reason), "error");
     }
   }
 
@@ -1149,7 +1184,9 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                   )
                 }
               />
-              {reviewing ? (
+              {reviewing && myRole === "viewer" ? (
+                <p className="composer viewer-note muted">You can watch this project but not leave notes.</p>
+              ) : reviewing ? (
                 <form
                   className={`composer${mode === "caption" ? " caption" : ""}`}
                   onSubmit={mode === "note" ? addNote : addCaption}
@@ -1271,35 +1308,76 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
             ))}
           </section>
           <section>
-            <h3 className="label">Reviewers</h3>
-            {members.length ? (
-              members.map((member) => (
-                <div className="person" key={member.id}>
-                  <Avatar login={member.login} name={member.name} image={member.image} />
-                  <span className="who">
-                    <strong>{member.name || member.login}</strong>
-                    <small>@{member.login}</small>
-                  </span>
-                  <span className="chip">{member.role}</span>
-                </div>
-              ))
-            ) : (
-              <p className="muted">Only you so far.</p>
-            )}
+            <h3 className="label">On this project</h3>
+            {members.map((member) => (
+              <div className="person" key={member.id}>
+                <Avatar login={member.login} name={member.name} image={member.image} />
+                <span className="who">
+                  <strong>
+                    {member.name || member.login}
+                    {member.id === user.id ? " (you)" : ""}
+                  </strong>
+                  <small>
+                    @{member.login}
+                    {member.lastSignInAt ? "" : " · Not signed in yet"}
+                  </small>
+                </span>
+                {myRole === "owner" && member.role !== "owner" ? (
+                  <>
+                    <select
+                      className="select"
+                      aria-label={`Role for ${member.login}`}
+                      value={member.role}
+                      onChange={(event) =>
+                        void changeMemberRole(member, event.target.value as InviteRole)
+                      }
+                    >
+                      {INVITE_ROLES.map((role) => (
+                        <option key={role} value={role}>
+                          {ROLE_LABELS[role]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="icon-btn sm"
+                      aria-label={`Remove ${member.login}`}
+                      onClick={() => void removeMember(member)}
+                    >
+                      <X aria-hidden="true" />
+                    </button>
+                  </>
+                ) : (
+                  <span className="chip quiet">{ROLE_LABELS[member.role as ProjectRole] ?? member.role}</span>
+                )}
+              </div>
+            ))}
           </section>
-          <form className="inline-form" onSubmit={addMember}>
-            <input
-              className="input"
-              name="login"
-              aria-label="GitHub login"
-              placeholder="GitHub login"
-              required
-              autoComplete="off"
-            />
-            <button className="btn btn-outline" disabled={addingMember} type="submit">
-              <UserPlus aria-hidden="true" /> Add
-            </button>
-          </form>
+          {myRole === "owner" || myRole === "editor" ? (
+            <form className="add-person" onSubmit={addMember}>
+              <PeoplePicker
+                value={invitee}
+                onChange={setInvitee}
+                label="Invite someone"
+                exclude={members.map((member) => member.login)}
+              />
+              <select
+                className="select"
+                aria-label="Their role"
+                value={inviteRole}
+                onChange={(event) => setInviteRole(event.target.value as InviteRole)}
+              >
+                {INVITE_ROLES.filter((role) => myRole === "owner" || role !== "editor").map((role) => (
+                  <option key={role} value={role}>
+                    {ROLE_LABELS[role]}
+                  </option>
+                ))}
+              </select>
+              <button className="btn btn-primary" disabled={addingMember || !invitee} type="submit">
+                <UserPlus aria-hidden="true" /> Add
+              </button>
+            </form>
+          ) : null}
         </div>
       </Dialog>
       <Dialog

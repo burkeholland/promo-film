@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { json, requireActor, route } from "@/server/http";
-import { createProject, visibleProjects } from "@/server/projects";
+import { assertCanCreateProjects, createProject, visibleProjects } from "@/server/projects";
 
 const createSchema = z.object({
   title: z.string(),
@@ -18,6 +18,7 @@ export const GET = route(async (request) => {
 
 export const POST = route(async (request) => {
   const actor = await requireActor(request);
+  assertCanCreateProjects(actor);
   const body = createSchema.parse(await request.json());
   return json({ project: await createProject(actor, body) }, { status: 201 });
 });

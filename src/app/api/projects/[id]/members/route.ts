@@ -3,8 +3,8 @@ import { json, requireActor, requireProjectAccess, route } from "@/server/http";
 import { addProjectMember, listProjectMembers } from "@/server/projects";
 
 const bodySchema = z.object({
-  login: z.string().min(1).max(39),
-  role: z.literal("reviewer").default("reviewer"),
+  login: z.string().trim().min(1).max(40),
+  role: z.enum(["viewer", "reviewer", "editor"]).default("reviewer"),
 });
 
 type Context = { params: Promise<{ id: string }> };
@@ -12,14 +12,15 @@ type Context = { params: Promise<{ id: string }> };
 export const POST = route(async (request, { params }: Context) => {
   const actor = await requireActor(request);
   const { id } = await params;
-  await requireProjectAccess(id, actor, "full");
+  const { role } = await requireProjectAccess(id, actor, "edit");
   const body = bodySchema.parse(await request.json());
-  return json({ member: await addProjectMember(id, body.login, body.role) }, { status: 201 });
+  const member = await addProjectMember(id, actor, role, body.login, body.role);
+  return json({ member }, { status: member.added ? 201 : 200 });
 });
 
 export const GET = route(async (request, { params }: Context) => {
   const actor = await requireActor(request);
   const { id } = await params;
-  await requireProjectAccess(id, actor, "view");
-  return json({ members: await listProjectMembers(id) });
+  const { role } = await requireProjectAccess(id, actor, "view");
+  return json({ members: await listProjectMembers(id), role });
 });

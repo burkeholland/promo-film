@@ -13,7 +13,10 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-export type ProjectRole = "owner" | "reviewer";
+/** What a person can do on one project: watch, leave notes, also invite people, or everything. */
+export type ProjectRole = "owner" | "editor" | "reviewer" | "viewer";
+/** What a person can do across the studio: open shared projects, also create them, or also manage people. */
+export type SiteRole = "member" | "creator" | "admin";
 export type ProjectKind = "live" | "upload";
 export type NoteStatus = "open" | "assigned" | "in_progress" | "ready" | "done";
 export type AssigneeKind = "agent" | "user";
@@ -39,6 +42,9 @@ export const users = pgTable(
     image: text("image"),
     githubToken: text("github_token"),
     orgVerifiedAt: timestamp("org_verified_at", { withTimezone: true, mode: "date" }),
+    siteRole: text("site_role").$type<SiteRole>().notNull().default("member"),
+    /** Null for people an admin or owner added who haven't signed in yet. */
+    lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
@@ -359,7 +365,8 @@ export const schema = {
   projectAssets,
 };
 
-export const PROJECT_MEMBER_ROLES = ["owner", "reviewer"] as const;
+export const PROJECT_MEMBER_ROLES = ["owner", "editor", "reviewer", "viewer"] as const;
+export const SITE_ROLES = ["member", "creator", "admin"] as const;
 export const PROJECT_KINDS = ["live", "upload"] as const;
 export const NOTE_STATUSES = ["open", "assigned", "in_progress", "ready", "done"] as const;
 export const TOKEN_SCOPES = ["read", "comment", "full"] as const;

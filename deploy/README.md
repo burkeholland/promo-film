@@ -17,8 +17,8 @@ production isolation boundary. Do not put an authentication proxy, shared cookie
 credentials in front of the preview host.
 
 The app needs `DATABASE_URL`, `AUTH_SECRET`, `PROMO_STUDIO_URL`, `PROMO_PREVIEW_URL`, and
-`PROMO_VIDEO_CONTAINER_URL`. It also needs the GitHub OAuth client ID and secret, the allowed
-organization list, and a managed identity that can read and write blobs in the configured
+`PROMO_VIDEO_CONTAINER_URL`. It also needs the GitHub OAuth client ID and secret, the first
+admins in `PROMO_ADMIN_LOGINS`, and a managed identity that can read and write blobs in the configured
 container. The preview process reads project and revision data from the same database, so it
 shares the app's auth secret and database.
 
@@ -33,8 +33,9 @@ OAuth callback URLs come from `PROMO_STUDIO_URL`: the app sets `AUTH_URL` to `<P
 3. Create a private Blob Storage container, enable managed identity on both apps, and grant the
    identity only the required data-plane access to that container.
 4. Create a GitHub OAuth app with the callback URL
-   `https://studio.example.com/api/auth/callback/github`. Configure `read:org` so Studio can
-   verify active membership in the organizations listed in `PROMO_ALLOWED_GITHUB_ORGS`.
+   `https://studio.example.com/api/auth/callback/github`. Anyone with a GitHub account can sign
+   in. They see only projects they're invited to. Admins (the logins in `PROMO_ADMIN_LOGINS`,
+   default `burkeholland`) choose who can create projects on the People screen at `/admin`.
 5. Add secrets through Azure Container Apps secret references or the approved secret store.
    Never commit credentials or put them in a shell command, image, or deployment parameter file.
 6. Configure the Container App with `NODE_ENV=production`, `PROMO_DEV_AUTH=0`,
@@ -46,7 +47,7 @@ OAuth callback URLs come from `PROMO_STUDIO_URL`: the app sets `AUTH_URL` to `<P
    startup probes on port 8080, path `/api/health`: the router answers that path on any host
    (the probe uses the replica's IP) and it returns 503 while the database is unreachable. Use a
    TCP liveness probe on port 8080 so a short database outage does not restart the container. The
-   image also has a matching Docker `HEALTHCHECK`. Verify `/api/health` on Studio, sign in with an allowed organization account,
+   image also has a matching Docker `HEALTHCHECK`. Verify `/api/health` on Studio, sign in as an admin,
    and verify a project preview from a browser. Confirm the preview request has no cookies or
    authorization header, and confirm the Studio session cookie is not sent to the preview hostname.
 8. Roll out first to a non-production environment. Keep the prior image digest available for

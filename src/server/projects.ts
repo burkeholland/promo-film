@@ -9,6 +9,9 @@ import {
   type GitHubRevision,
 } from "@/server/github";
 import { readPreviewSource } from "@/server/repo-files";
+import { ensureStudioUser } from "@/server/github-users";
+import { siteRoleAtLeast } from "@/server/roles";
+import type { ProjectRole } from "@/server/db/schema";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -124,10 +127,17 @@ export async function insertRevision(
   return stored;
 }
 
-export async function createProject(actor: Actor, input: ProjectInput) {
+export function assertCanCreateProjects(actor: Actor) {
+  if (!siteRoleAtLeast(actor.siteRole, "creator")) {
+    throw new HttpError(403, "Ask an admin to let you create projects");
+  }
   if (actor.scope && actor.scope !== "full") {
     throw new HttpError(403, "This token cannot create projects");
   }
+}
+
+export async function createProject(actor: Actor, input: ProjectInput) {
+  assertCanCreateProjects(actor);
   if (actor.projectIds?.length) {
     throw new HttpError(403, "A token limited to some projects cannot create projects");
   }
@@ -301,6 +311,7 @@ export async function listProjectMembers(projectId: string) {
       name: schema.users.name,
       image: schema.users.image,
       role: schema.projectMembers.role,
+      lastSignInAt: schema.users.lastSignInAt,
     })
     .from(schema.projectMembers)
     .innerJoin(schema.users, eq(schema.users.id, schema.projectMembers.userId))
@@ -308,20 +319,32 @@ export async function listProjectMembers(projectId: string) {
     .orderBy(schema.users.login);
 }
 
+export type InvitedRole = Exclude<ProjectRole, "owner">;
+
+/**
+ * Adds someone to a project, or changes their role. Editors can only add new people as
+ * viewers or reviewers; the owner can do anything except change their own role.
+ */
 export async function addProjectMember(
   projectId: string,
+  actor: Actor,
+  actorRole: ProjectRole,
   login: string,
-  role: "reviewer" = "reviewer",
+  role: InvitedRole = "reviewer",
 ) {
-  const cleanLogin = login.trim().toLowerCase();
+  if (role === "editor" && actorRole !== "owner") {
+    throw new HttpError(403, "Only the project owner can add editors");
+  }
+  const user = await ensureStudioUser(actor, login);
   const db = await getDb();
-  const [user] = await db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.login, cleanLogin))
+  const [existing] = await db
+    .select({ role: schema.projectMembers.role })
+    .from(schema.projectMembers)
+    .where(and(eq(schema.projectMembers.projectId, projectId), eq(schema.projectMembers.userId, user.id)))
     .limit(1);
-  if (!user) {
-    throw new HttpError(404, "That person must sign in before they can be added");
+  if (existing?.role === "owner") throw new HttpError(409, "The owner's role can't change");
+  if (existing && actorRole !== "owner") {
+    throw new HttpError(409, `${user.login} is already on this project`);
   }
   await db
     .insert(schema.projectMembers)
@@ -331,6 +354,23 @@ export async function addProjectMember(
     id: user.id,
     login: user.login,
     name: user.name,
+    image: user.image,
     role,
+    added: !existing,
   };
+}
+
+export async function removeProjectMember(projectId: string, userId: string) {
+  const db = await getDb();
+  const [removed] = await db
+    .delete(schema.projectMembers)
+    .where(
+      and(
+        eq(schema.projectMembers.projectId, projectId),
+        eq(schema.projectMembers.userId, userId),
+        ne(schema.projectMembers.role, "owner"),
+      ),
+    )
+    .returning();
+  if (!removed) throw new HttpError(404, "That person isn't on this project");
 }

@@ -41,6 +41,15 @@ async function accountItem(page: Page, login: string, name: string) {
   await page.getByRole("menuitem", { name }).click();
 }
 
+/** Picks a GitHub person in the type-ahead picker with the keyboard. */
+async function pickPerson(page: Page, label: string, login: string) {
+  const box = page.getByRole("combobox", { name: label });
+  await box.fill(login);
+  await expect(page.getByRole("option", { name: new RegExp(`@${login}\\b`) })).toBeVisible();
+  await box.press("Enter");
+  await expect(page.getByRole("button", { name: `Remove ${login}` })).toBeVisible();
+}
+
 async function createLiveProject(page: Page) {
   await expectAccessible(page, "home");
   await page.getByRole("button", { name: "New project" }).first().click();
@@ -109,6 +118,8 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   await owner.page.getByRole("button", { name: "Account: burke" }).click();
   await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
   await owner.page.keyboard.press("ArrowDown");
+  await expect(owner.page.getByRole("menuitem", { name: "Admin" })).toBeFocused();
+  await owner.page.keyboard.press("ArrowDown");
   await expect(owner.page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
   await owner.page.keyboard.press("ArrowDown");
   await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
@@ -126,8 +137,8 @@ test("two users review a live film and an MCP agent resolves the note", async ({
 
   // The owner invites the reviewer from the People dialog in the account menu.
   await accountItem(owner.page, "burke", "People");
-  await owner.page.getByLabel("GitHub login").fill("katie");
-  await owner.page.getByRole("button", { name: "Add" }).click();
+  await pickPerson(owner.page, "Invite someone", "katie");
+  await owner.page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(owner.page.getByText("Added katie as a reviewer")).toBeVisible();
   await expect(owner.page.getByText("@katie")).toBeVisible();
   await owner.page.keyboard.press("Escape");
@@ -397,8 +408,8 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   await expect(page).toHaveURL(/\/projects\/proj_/);
   const projectId = page.url().split("/").pop()!;
   await accountItem(page, "sara", "People");
-  await page.getByLabel("GitHub login").fill("katie");
-  await page.getByRole("button", { name: "Add" }).click();
+  await pickPerson(page, "Invite someone", "katie");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("Added katie as a reviewer")).toBeVisible();
   await page.keyboard.press("Escape");
 
@@ -508,3 +519,61 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
 
   await owner.context.close();
 });
+
+test("site roles: members can't create, admins grant creator, viewers can't comment", async ({ browser }) => {
+  // A member sees only what is shared with them, and the API refuses to create a project.
+  const member = await signIn(browser, "maya");
+  await expect(member.page.getByText("Nothing shared with you yet")).toBeVisible();
+  await expect(member.page.getByRole("button", { name: "New project" })).toHaveCount(0);
+  const denied = await member.page.request.post("/api/projects", {
+    data: { title: "Nope", kind: "upload" },
+  });
+  expect(denied.status()).toBe(403);
+  expect((await denied.json()).error).toMatch(/admin/i);
+  expect((await member.page.request.get("/admin")).status()).toBe(404);
+
+  // An admin finds her with the picker and makes her a creator.
+  const admin = await signIn(browser, "burke");
+  await accountItem(admin.page, "burke", "Admin");
+  await expect(admin.page).toHaveURL("/admin");
+  await expect(admin.page.getByRole("heading", { name: "People" })).toBeVisible();
+  await expect(admin.page.getByRole("region", { name: "Everyone in the studio" })).toContainText("@burke");
+  await expectAccessible(admin.page, "admin");
+  await pickPerson(admin.page, "Add a person", "maya");
+  await admin.page.getByRole("combobox", { name: "Role", exact: true }).selectOption("creator");
+  await admin.page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(admin.page.getByText("maya is now a creator")).toBeVisible();
+  const mayaRole = admin.page.getByRole("combobox", { name: "Role for maya" });
+  await expect(mayaRole).toHaveValue("creator");
+  // An admin can't change their own role.
+  await expect(admin.page.getByRole("combobox", { name: "Role for burke" })).toHaveCount(0);
+
+  // Now she can create a project and invite someone who can only watch.
+  await member.page.reload();
+  const projectId = await createLiveProject(member.page);
+  await accountItem(member.page, "maya", "People");
+  await pickPerson(member.page, "Invite someone", "nora");
+  await member.page.getByRole("combobox", { name: "Their role" }).selectOption("viewer");
+  await member.page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(member.page.getByText("Added nora as a viewer")).toBeVisible();
+  await expect(member.page.getByText("Not signed in yet")).toBeVisible();
+  await member.page.keyboard.press("Escape");
+
+  const viewer = await signIn(browser, "nora");
+  await viewer.page.goto(`/projects/${projectId}`);
+  await expect(viewer.page.getByText("You can watch this project but not leave notes.")).toBeVisible();
+  await expect(viewer.page.getByLabel("Add a note at this frame")).toHaveCount(0);
+  const comment = await viewer.page.request.post(`/api/projects/${projectId}/notes`, {
+    data: { body: "Sneaky", timeSeconds: 1 },
+  });
+  expect(comment.status()).toBe(403);
+
+  // Back to member: the admin demotes her and she loses the button.
+  await mayaRole.selectOption("member");
+  await expect(admin.page.getByText("maya is now a member")).toBeVisible();
+  await member.page.goto("/");
+  await expect(member.page.getByRole("button", { name: "New project" })).toHaveCount(0);
+
+  await Promise.all([member.context.close(), admin.context.close(), viewer.context.close()]);
+});
+

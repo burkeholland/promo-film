@@ -53,6 +53,7 @@ export async function receivePush(payload: {
       tokenId: null,
       scope: null,
       projectIds: null,
+      siteRole: "member",
     };
     try {
       refreshed.push(await refreshProjectRevision(actor, project));
