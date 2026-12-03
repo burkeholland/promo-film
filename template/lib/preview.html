@@ -1606,7 +1606,7 @@ function collectReviewItems() {
     items.push(captionItem(draft));
   }
   for (const note of notes || []) {
-    if (!note.id || !Number.isFinite(note.time) || !Number.isInteger(note.frame)) continue;
+    if (note.done || !note.id || !Number.isFinite(note.time) || !Number.isInteger(note.frame)) continue;
     items.push({
       id: `comment:${note.id}`, type: 'comment', time: note.time, frame: note.frame,
       scene: note.scene || note.where || 'edit', sceneTime: note.sceneTime,
@@ -1735,7 +1735,10 @@ function startReviewPolling() {
 }
 
 // The notes file can be ticked off by someone else while the page is open.
-function refreshNotes() { if (Date.now() - notesAt > 2000) loadNotes(); }
+function refreshNotes() {
+  if (document.documentElement.classList.contains('bare')) return;
+  if (Date.now() - notesAt > 2000) loadNotes();
+}
 addEventListener('focus', refreshNotes);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNotes(); });
 
@@ -2208,9 +2211,12 @@ async function boot() {
   else { M = { ...M, loading: false, error: result.message }; showName(); }
   // A scene the edit does not play is as long as its film says, so its length comes later.
   if (S.total) seek(wanted); else if (wanted) S.want = wanted;
-  loadNotes();
-  startReviewPolling();
-  pollExport();
+  // An embedded (bare) player hides notes, review and export, and its host has none of those routes.
+  if (!document.documentElement.classList.contains('bare')) {
+    loadNotes();
+    startReviewPolling();
+    pollExport();
+  }
   if (docked() && prefs.get('drawer', false) === true) setDrawer(true);
   await preloadFilms();
   let reloaded = false;
