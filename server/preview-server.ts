@@ -153,7 +153,7 @@ function bridgeScript(channel: string) {
   // ?bare=1 hides the player's own bars so Studio can draw its controls around the picture.
   // ?bare=still also hides the caption and keeps the sound off, for thumbnails and fix checks.
   return `<style>#notesBtn,#exportBtn,#exportMenu,#drawer{display:none!important}
-html.bare .top,html.bare .dock,html.bare .caption,html.bare .flash{display:none!important}
+html.bare .top,html.bare .dock,html.bare .caption,html.bare .caption-editor,html.bare .flash{display:none!important}
 html.bare .app{grid-template-rows:minmax(0,1fr)!important}
 html.bare,html.bare body,html.bare .room,html.bare .main{background:#000!important}
 html.bare .room{padding:0!important}

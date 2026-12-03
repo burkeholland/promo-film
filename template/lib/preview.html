@@ -42,6 +42,8 @@ kbd { font: 11px var(--mono); padding: 1px 6px; border: 1px solid var(--line); b
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 6px; color: var(--dim); white-space: nowrap; flex: none; }
 .chip:hover:not(:disabled), .chip[aria-expanded=true], .chip[aria-pressed=true] { background: var(--raised); color: var(--text); }
 .chip .i { color: var(--dim); }
+.chip.submit { color: #fff; background: var(--accent); font-weight: 600; }
+.chip.submit:hover:not(:disabled) { background: #5aa0fa; }
 .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot.ok { background: var(--ok); }
@@ -79,16 +81,24 @@ kbd { font: 11px var(--mono); padding: 1px 6px; border: 1px solid var(--line); b
 .caption .before { justify-content: flex-end; color: var(--dim); -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
 .caption .after { color: var(--faint); -webkit-mask-image: linear-gradient(90deg, #000 60%, transparent); mask-image: linear-gradient(90deg, #000 60%, transparent); }
 .caption .now { color: var(--text); font-weight: 600; }
+.caption-editor { flex: none; align-self: stretch; min-width: 0; display: grid; gap: 4px; padding: 0 2px 6px; }
+.caption-editor .meta { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--faint); font: 11px var(--mono); }
+.caption-editor .meta .label { color: var(--dim); font: 12px var(--sans); font-weight: 600; }
+.caption-editor .location { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; }
+.caption-editor textarea { width: 100%; min-height: 48px; max-height: 88px; resize: vertical; padding: 7px 9px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; color: var(--text); font: 13px/1.4 var(--sans); overflow-wrap: anywhere; }
+.caption-editor textarea::placeholder { color: var(--faint); }
+.caption-editor textarea:focus { border-color: var(--accent); }
+.caption-editor textarea:disabled { resize: none; color: var(--faint); }
+.caption-editor .problem { color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
 /* stage contents */
 /* A film is a frame the size of the desktop (1536 x 864), scaled to fit, inside a box the size of the stage.
-   will-change makes every box its own layer, drawn once at the size it is shown, so a cut only changes which
-   layer is on top. Without it the first cut into a film with the desktop picture waited about 140 ms for it
-   to be drawn. The hint is on the box and not on the scaled frame: the browser keeps a hinted layer's picture
-   at a size it picks, and on the frame that was not the size shown, so the text came out soft. */
-.film { position: absolute; inset: 0; overflow: hidden; will-change: transform; visibility: hidden; pointer-events: none; z-index: 0; }
+   Only the current film and the next cut need a composited layer; promoting every full-size iframe can
+   exhaust the embedded viewer's GPU memory. */
+.film { position: absolute; inset: 0; overflow: hidden; visibility: hidden; pointer-events: none; z-index: 0; }
 .film iframe { position: absolute; left: 0; top: 0; width: 1536px; height: 864px; border: 0; background: #fff; transform-origin: 0 0; transform: scale(var(--scale)); }
-.film.under { visibility: visible; z-index: 1; }
-.film.show { visibility: visible; z-index: 2; }
+.film.under, .film.show { visibility: visible; will-change: transform; }
+.film.under { z-index: 1; }
+.film.show { z-index: 2; }
 #recording { position: absolute; left: 0; top: 0; width: 100%; height: auto; opacity: 0; transform-origin: 0 0; z-index: 4; pointer-events: none; }
 .cover { position: absolute; inset: 0; background: #000; z-index: 3; }
 .over { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 20px; text-align: center; }
@@ -201,6 +211,7 @@ kbd { font: 11px var(--mono); padding: 1px 6px; border: 1px solid var(--line); b
 @media (max-width: 639px) { .where { display: none; } }
 @media (max-width: 759px) { .frame { display: none; } }
 @media (max-width: 599px) { .chip .label, .prev, .next, .helpwrap { display: none; } .chip { padding: 0 8px; } .name { font-size: 13px; } }
+@media (max-width: 599px) { #submitBtn .label { display: inline; } }
 @media (max-width: 439px) { .fswrap { display: none; } .transport, .top { padding: 0 8px; } .clock { margin: 0 4px; } }
 @media (prefers-reduced-motion: reduce) { .flash.go, .toast { animation: none; } }
 </style>
@@ -247,6 +258,7 @@ kbd { font: 11px var(--mono); padding: 1px 6px; border: 1px solid var(--line); b
         <div id="files" style="margin-top:12px"></div>
       </div>
     </div>
+    <button class="chip submit" id="submitBtn" aria-label="Submit comments and caption changes" title="Submit comments and caption changes"><span class="label">Submit</span><span class="count" id="submitCount" hidden>0</span></button>
   </header>
 
   <main class="main">
@@ -263,6 +275,11 @@ kbd { font: 11px var(--mono); padding: 1px 6px; border: 1px solid var(--line); b
           </div>
         </div>
         <div class="caption" id="caption" aria-hidden="true"><span class="before" id="capBefore"></span><span class="now" id="capNow"></span><span class="after" id="capAfter"></span></div>
+        <div class="caption-editor" id="captionEditor">
+          <div class="meta"><span class="label">Caption</span><span class="grow"></span><span class="location" id="captionAt">No caption at this frame</span></div>
+          <textarea id="captionInput" rows="2" maxlength="5000" autocomplete="off" spellcheck="true" placeholder="No caption at this frame" aria-label="Edit caption at the playhead" disabled></textarea>
+          <div class="problem" id="captionProblem" role="status" hidden></div>
+        </div>
       </div>
     </section>
     <aside class="drawer" id="drawer" aria-label="Notes" hidden>
@@ -358,6 +375,32 @@ const prefs = {
 const video = $('recording');
 const stage = $('stage');
 const only = new URLSearchParams(location.search).get('scene') || '';
+const reviewerParam = new URLSearchParams(location.search).get('reviewer');
+const REVIEWER = reviewerParam && /^[A-Za-z0-9._-]{1,128}$/.test(reviewerParam) ? reviewerParam : null;
+const reviewKey = `review:${location.origin}${location.pathname}`;
+const randomId = () => crypto.randomUUID();
+const readLocalReview = (part, fallback) => {
+  try {
+    const value = localStorage.getItem(`preview.${reviewKey}:${part}`);
+    return value === null ? fallback : JSON.parse(value);
+  } catch { return fallback; }
+};
+const savedDrafts = readLocalReview('drafts', []);
+const reviewDrafts = new Map(Array.isArray(savedDrafts) ? savedDrafts.filter(draft => draft?.captionId && draft?.itemId).map(draft => [draft.captionId, draft]) : []);
+const deferredReviewDrafts = new Map();
+const savedOutbox = readLocalReview('outbox', []);
+let reviewOutbox = Array.isArray(savedOutbox) ? savedOutbox.filter(batch => batch?.submissionId && Array.isArray(batch.items)) : [];
+let knownReviewIds = new Set();
+let reviewSubmissions = [];
+let reviewLoaded = false;
+let reviewSaving = Promise.resolve();
+let reviewSaveTimer = 0;
+let reviewPolling = false;
+let reviewSubmitting = false;
+let reviewCanvasConnected = false;
+let reviewStorageProblem = '';
+let reviewStateProblem = '';
+let captionTyping = false;
 
 // What the person sees and controls. The engine (c-engine.js) is the only writer.
 const S = {
@@ -498,10 +541,9 @@ function wordAt(at) {
 }
 
 // ------------------------------------------------------------ films
-// Each film is its own page in a frame, posed by the same seek(t) the renderer calls. Every film is
-// made up front and kept painted behind the one in view (each as its own layer, see .film in the
-// CSS), so a cut only changes which one is on top: the first paint of a film at its cut is what
-// used to freeze the picture there.
+// Each film is its own page in a frame, posed by the same seek(t) the renderer calls. All films load
+// up front, but only the current scene and next scene stay visible so a cut is ready without keeping
+// every full-size iframe on a compositor layer.
 const films = new Map();
 const filmTokens = new Map();
 
@@ -820,12 +862,11 @@ const R = {
   seg: -1, aria: -1, head: -1, stageW: 320, barW: 0, fills: [], segs: [], fillEls: [], savedAt: -1, savedTime: -1,
 };
 
-const CAPTION = 36; // the height of the line of words under the picture
 function layoutStage() {
   const box = $('stagebox');
   const bare = document.documentElement.classList.contains('bare');
-  const caption = bare ? 0 : CAPTION;
-  const fit = Math.min(box.clientWidth, (box.clientHeight - caption) * 16 / 9);
+  const reserved = bare ? 0 : $('caption').offsetHeight + $('captionEditor').offsetHeight;
+  const fit = Math.min(box.clientWidth, (box.clientHeight - reserved) * 16 / 9);
   // A bare frame is already 16:9; rounding the height must not leave a 1 px strip at the side.
   const width = Math.max(160, bare && box.clientWidth - fit < 2 ? box.clientWidth : Math.floor(fit));
   stage.style.width = `${width}px`;
@@ -835,16 +876,23 @@ function layoutStage() {
   R.vTransform = null;
 }
 new ResizeObserver(layoutStage).observe($('stagebox'));
+new ResizeObserver(layoutStage).observe($('captionEditor'));
 new ResizeObserver(() => { R.barW = $('bar').clientWidth; R.head = -1; fitTags(); }).observe($('bar'));
 
 function stackFilms(current) {
-  const key = `${current}|${[...films.values()].map(entry => entry.name + (entry.api ? 1 : 0)).join()}`;
+  const active = segmentAt(S.time);
+  const start = M.segments.indexOf(active);
+  let next = '';
+  for (let i = start + 1; i < M.segments.length; i++) {
+    if (M.segments[i].film && M.segments[i].film !== current) { next = M.segments[i].film; break; }
+  }
+  const key = `${current}|${next}|${[...films.values()].map(entry => entry.name + (entry.api ? 1 : 0)).join()}`;
   if (key === R.stack) return;
   R.stack = key;
   for (const entry of films.values()) {
     const ready = Boolean(entry.api) && !entry.error;
     entry.node.classList.toggle('show', ready && entry.name === current);
-    entry.node.classList.toggle('under', ready && entry.name !== current);
+    entry.node.classList.toggle('under', ready && entry.name === next && entry.name !== current);
   }
 }
 
@@ -920,6 +968,142 @@ function drawCaption(at) {
   $('capNow').textContent = index < 0 ? '' : M.words[index][0];
   $('capAfter').textContent = index < 0 ? '' : spoken(index + 1, index + 11);
 }
+
+let selectedCaption = null;
+let captionEditorKey = '';
+
+function findCaptionById(id) {
+  if (!id) return null;
+  for (const entry of films.values()) {
+    const caption = entry.info?.captions?.find(item => item.id === id);
+    if (caption) return caption;
+  }
+  return null;
+}
+
+function captionForPlayhead(segment, entry) {
+  if (!segment?.film || !Array.isArray(entry?.info?.captions)) return null;
+  const local = S.time - segment.start;
+  return entry.info.captions
+    .filter(caption => Number.isFinite(caption.from) && local >= caption.from
+      && (caption.to == null || !Number.isFinite(caption.to) || local < caption.to))
+    .sort((a, b) => a.from - b.from)
+    .at(-1) || null;
+}
+
+function captionLocation(caption) {
+  const scene = caption.scene || selectedCaption?.scene || only || '';
+  const part = M.whole.find(candidate => candidate.film === scene);
+  const time = part ? part.start + caption.from
+    : only === scene && M.sceneStart != null ? M.sceneStart + caption.from : caption.from;
+  return { scene, time, frame: Math.round(time * FPS), sceneTime: caption.from };
+}
+
+function persistReviewLocal() {
+  let draftsSaved = true, outboxSaved = true;
+  try { localStorage.setItem(`preview.${reviewKey}:drafts`, JSON.stringify([...reviewDrafts.values()])); }
+  catch { draftsSaved = false; }
+  try { localStorage.setItem(`preview.${reviewKey}:outbox`, JSON.stringify(reviewOutbox)); }
+  catch { outboxSaved = false; }
+  reviewStorageProblem = draftsSaved && outboxSaved
+    ? ''
+    : 'Browser storage is unavailable; keep this page open until the review is saved to the project.';
+  return draftsSaved && outboxSaved;
+}
+
+function drawCaptionEditor(segment, entry) {
+  const input = $('captionInput');
+  const editing = document.activeElement === input;
+  const active = captionForPlayhead(segment, entry);
+  if (editing && selectedCaption) selectedCaption = findCaptionById(selectedCaption.id) || selectedCaption;
+  else selectedCaption = active;
+  const caption = editing && selectedCaption ? selectedCaption : active;
+  const draft = caption && reviewDrafts.get(caption.id);
+  const text = draft ? draft.newText : caption?.text || '';
+  const location = caption ? captionLocation(caption) : null;
+  const key = [
+    caption?.id || '', caption?.from ?? '', caption?.to ?? '', caption?.text || '',
+    draft?.updatedAt ?? '', reviewStorageProblem, reviewStateProblem,
+  ].join('|');
+  if (key === captionEditorKey) return;
+  captionEditorKey = key;
+  if (!editing) input.value = text;
+  input.disabled = !caption?.id;
+  input.dataset.captionId = caption?.id || '';
+  $('captionAt').textContent = location
+    ? `${location.scene} · ${stamp(location.time)} · f${location.frame}`
+    : 'No caption at this frame';
+  const problem = reviewStorageProblem || reviewStateProblem;
+  $('captionProblem').textContent = problem;
+  $('captionProblem').hidden = !problem;
+}
+
+function saveCaptionDrafts(snapshot) {
+  reviewSaving = reviewSaving.then(async () => {
+    const response = await fetch('review/drafts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ drafts: snapshot }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
+    reviewStateProblem = '';
+    captionEditorKey = '';
+    drawCaptionEditor(segmentAt(S.time), films.get(segmentAt(S.time)?.film));
+  }).catch(error => {
+    reviewStateProblem = `Saved in this browser, but not in review/captions.json. ${error instanceof TypeError ? 'The preview server is not answering.' : String(error?.message || error)}`;
+    captionEditorKey = '';
+    drawCaptionEditor(segmentAt(S.time), films.get(segmentAt(S.time)?.film));
+  });
+  return reviewSaving;
+}
+
+function scheduleCaptionDraftSave() {
+  clearTimeout(reviewSaveTimer);
+  const snapshot = [...reviewDrafts.values()];
+  reviewSaveTimer = setTimeout(() => saveCaptionDrafts(snapshot), 180);
+}
+
+$('captionInput').addEventListener('focus', event => {
+  selectedCaption = findCaptionById(event.currentTarget.dataset.captionId) || selectedCaption;
+});
+$('captionInput').addEventListener('beforeinput', () => {
+  if (S.playing) { pauseNow(); flash('pause'); }
+});
+$('captionInput').addEventListener('input', event => {
+  const input = event.currentTarget;
+  captionTyping = true;
+  const id = input.dataset.captionId;
+  const caption = findCaptionById(id) || selectedCaption;
+  if (!caption?.id) return;
+  const previous = reviewDrafts.get(caption.id);
+  const alreadySubmitted = previous && (knownReviewIds.has(`caption:${previous.itemId}`) || outboxHasItem(`caption:${previous.itemId}`));
+  const deferred = deferredReviewDrafts.get(caption.id);
+  const oldText = previous ? (alreadySubmitted ? previous.newText : previous.oldText) : caption.text;
+  const draft = {
+    captionId: caption.id,
+    scene: caption.scene || only || segmentAt(S.time)?.film || '',
+    itemId: previous && !alreadySubmitted ? previous.itemId : randomId(),
+    originalText: previous?.originalText ?? caption.text,
+    oldText,
+    newText: input.value,
+    from: caption.from,
+    updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1, (deferred?.updatedAt || 0) + 1),
+    revision: Math.max(previous?.revision || 0, deferred?.revision || 0) + 1,
+  };
+  reviewDrafts.set(caption.id, draft);
+  persistReviewLocal();
+  scheduleCaptionDraftSave();
+  captionEditorKey = '';
+  drawCaptionEditor(segmentAt(S.time), films.get(segmentAt(S.time)?.film));
+  drawSubmitButton();
+});
+$('captionInput').addEventListener('blur', () => {
+  captionTyping = false;
+  selectedCaption = null;
+  captionEditorKey = '';
+  drawCaptionEditor(segmentAt(S.time), films.get(segmentAt(S.time)?.film));
+});
 
 function buildBar() {
   const track = $('track');
@@ -1021,6 +1205,7 @@ function render(now) {
   }
   drawMessage(segment, entry);
   drawCaption(at);
+  drawCaptionEditor(segment, entry);
   drawChrome(segment, at, close);
   // The address keeps the playhead, so a reload (or a link) comes back to the same place.
   if (now - R.savedAt > 500 && S.time !== R.savedTime) {
@@ -1197,7 +1382,7 @@ addEventListener('keydown', event => {
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
   if (typing(event.target)) {
-    if (key === 'Escape') { event.preventDefault(); escapeNote(); }
+    if (key === 'Escape' && event.target.id === 'note') { event.preventDefault(); escapeNote(); }
     return;
   }
   const entry = openMenu();
@@ -1267,9 +1452,19 @@ function drawScenes() {
   const key = [only, inEdit, others].join('|');
   if (key === sceneKey) return;
   sceneKey = key;
-  const open = name => { location.href = `./?scene=${encodeURIComponent(name)}`; };
+  const open = name => {
+    const params = new URLSearchParams(location.search);
+    params.set('scene', name);
+    location.href = `./?${params}`;
+  };
   // Back to the whole edit at the moment being watched, when the edit plays this scene.
-  const whole = () => { location.href = M.sceneStart != null ? `./#t=${cutTime().toFixed(2)}` : './'; };
+  const whole = () => {
+    const params = new URLSearchParams(location.search);
+    params.delete('scene');
+    const query = params.size ? `?${params}` : '';
+    const hash = M.sceneStart != null ? `#t=${cutTime().toFixed(2)}` : '';
+    location.href = `./${query}${hash}`;
+  };
   const items = [menuItem('Whole edit', !only, () => (only ? whole() : closeMenus()))];
   if (inEdit.length || others.length) items.push(document.createElement('hr'));
   for (const name of inEdit) items.push(menuItem(name, name === only, () => (name === only ? closeMenus() : open(name))));
@@ -1292,6 +1487,7 @@ $('sceneLabel').textContent = only ? `Scene: ${only}` : 'Whole edit';
 let notes = null;
 let notesKey = '';
 let notesAt = 0;
+let pendingNote = readLocalReview('pending-note', null);
 
 async function loadNotes() {
   notesAt = Date.now();
@@ -1299,13 +1495,23 @@ async function loadNotes() {
     const response = await fetch('notes', { cache: 'no-store' });
     if (!response.ok) return;
     const text = await response.text();
-    notes = [...text.matchAll(/^- \[( |x)\] (\S+) \((?:frame \d+)\) ([^:]+): (.*)$/gm)].map(([, done, at, where, body]) => {
+    notes = [...text.matchAll(/^- \[( |x)\] (\S+) \(frame (\d+)\) ([^:]+): (.*?)(?: <!-- promo-film-id:([a-f0-9-]{36}) -->)?$/gm)].map(([, done, at, frame, where, body, id]) => {
       const [minutes, seconds] = at.split(':').map(Number);
       const time = minutes * 60 + seconds;
-      return { done: done === 'x', time: Number.isFinite(time) ? time : null, at, where, body };
+      const location = /^(.+?) @ (?:recording )?([\d.]+)s(?: \(close\))?$/.exec(where);
+      return {
+        id: id || randomId(),
+        done: done === 'x',
+        time: Number.isFinite(time) ? time : null,
+        frame: Number(frame),
+        at, where, body,
+        scene: location?.[1] || where || 'edit',
+        sceneTime: location ? Number(location[2]) : null,
+      };
     });
   } catch { return; }
   drawNotes();
+  drawSubmitButton();
 }
 
 // Where a note sits on this page's own clock, or null when this page does not show that moment.
@@ -1377,6 +1583,157 @@ function drawPins() {
   }
 }
 
+function captionItem(draft) {
+  const caption = findCaptionById(draft.captionId);
+  const scene = caption?.scene || draft.scene || only || 'edit';
+  const location = caption ? captionLocation(caption) : (() => {
+    const part = M.whole.find(candidate => candidate.film === scene);
+    const time = part ? part.start + draft.from
+      : only === scene && M.sceneStart != null ? M.sceneStart + draft.from : draft.from;
+    return { scene, time, frame: Math.round(time * FPS), sceneTime: draft.from };
+  })();
+  return {
+    id: `caption:${draft.itemId}`, type: 'caption', captionId: draft.captionId,
+    time: location.time, frame: location.frame, scene: location.scene,
+    sceneTime: location.sceneTime, oldText: draft.oldText, newText: draft.newText,
+  };
+}
+
+function collectReviewItems() {
+  const items = [];
+  for (const draft of reviewDrafts.values()) {
+    if (draft.oldText === draft.newText) continue;
+    items.push(captionItem(draft));
+  }
+  for (const note of notes || []) {
+    if (!note.id || !Number.isFinite(note.time) || !Number.isInteger(note.frame)) continue;
+    items.push({
+      id: `comment:${note.id}`, type: 'comment', time: note.time, frame: note.frame,
+      scene: note.scene || note.where || 'edit', sceneTime: note.sceneTime,
+      oldText: '', newText: note.body,
+    });
+  }
+  if (pendingNote?.id && !notes?.some(note => note.id === pendingNote.id)) {
+    items.push({
+      id: `comment:${pendingNote.id}`, type: 'comment', time: pendingNote.time,
+      frame: pendingNote.frame, scene: pendingNote.scene, sceneTime: pendingNote.sceneTime,
+      oldText: '', newText: pendingNote.body,
+    });
+  }
+  const unique = new Map();
+  for (const item of items) {
+    if (!knownReviewIds.has(item.id)) unique.set(item.id, item);
+  }
+  return [...unique.values()];
+}
+
+function pendingReviewItems() {
+  const items = new Map();
+  for (const batch of reviewOutbox) {
+    for (const item of batch.items) if (!knownReviewIds.has(item.id)) items.set(item.id, item);
+  }
+  for (const item of collectReviewItems()) if (!items.has(item.id)) items.set(item.id, item);
+  return [...items.values()];
+}
+
+function outboxHasItem(id) {
+  return reviewOutbox.some(batch => batch.items.some(item => item.id === id));
+}
+
+function drawSubmitButton() {
+  const button = $('submitBtn');
+  const composerText = $('note')?.value.replace(/\s+/g, ' ').trim();
+  const composerCount = composerText && composerText !== pendingNote?.body ? 1 : 0;
+  const count = pendingReviewItems().length + composerCount;
+  $('submitCount').hidden = count === 0;
+  $('submitCount').textContent = String(count);
+  button.disabled = reviewSubmitting || count === 0;
+  button.setAttribute('aria-label', count ? `Submit ${count} review items` : 'Submit comments and caption changes');
+  const latest = [...reviewSubmissions].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+  const status = latest?.status === 'failed' ? 'Delivery not confirmed. The review remains saved in review/submissions.json.'
+    : latest?.status === 'sending' ? 'Delivery is being confirmed; do not submit this review again.'
+      : latest?.status === 'sent' ? 'The last review was sent to the agent.'
+        : latest?.status === 'queued' ? (REVIEWER
+          ? reviewCanvasConnected ? 'Saved and waiting for the review canvas to deliver it.' : 'Saved; the review canvas is not connected yet.'
+          : 'Saved to review/submissions.json; not sent. Open the review canvas to deliver it.')
+          : '';
+  button.title = count
+    ? `Submit ${count} review items`
+    : status || 'Submit comments and caption changes';
+}
+
+async function loadReviewState() {
+  if (reviewPolling) return;
+  reviewPolling = true;
+  try {
+    const query = REVIEWER ? `?reviewer=${encodeURIComponent(REVIEWER)}` : '';
+    const response = await fetch(`review/state${query}`, { cache: 'no-store' });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.error || `The server answered ${response.status}.`);
+    if (!Array.isArray(state.drafts) || !Array.isArray(state.submissions) || !Array.isArray(state.knownItemIds)) {
+      throw new Error('The review server returned incomplete state.');
+    }
+
+    const previousStatuses = new Map(reviewSubmissions.map(submission => [submission.id, submission.status]));
+    const focusedId = $('captionInput') === document.activeElement ? $('captionInput').dataset.captionId : '';
+    let localAhead = false;
+    for (const remote of state.drafts) {
+      if (!remote?.captionId || !remote?.itemId) continue;
+      const current = reviewDrafts.get(remote.captionId);
+      const remoteNewer = !current || remote.updatedAt > current.updatedAt
+        || (remote.updatedAt === current.updatedAt && remote.revision > current.revision);
+      if (captionTyping && focusedId === remote.captionId && current) {
+        if (remoteNewer && (remote.newText !== current.newText || remote.oldText !== current.oldText)) {
+          deferredReviewDrafts.set(remote.captionId, remote);
+          reviewDrafts.set(remote.captionId, {
+            ...current,
+            updatedAt: Math.max(Date.now(), remote.updatedAt, current.updatedAt) + 1,
+            revision: Math.max(remote.revision, current.revision) + 1,
+          });
+          persistReviewLocal();
+          localAhead = true;
+        }
+        continue;
+      }
+      if (remoteNewer) reviewDrafts.set(remote.captionId, remote);
+      else if (current && (current.updatedAt > remote.updatedAt
+        || (current.updatedAt === remote.updatedAt && current.revision > remote.revision))) localAhead = true;
+    }
+    knownReviewIds = new Set(state.knownItemIds);
+    reviewSubmissions = state.submissions;
+    reviewCanvasConnected = Boolean(state.connected);
+    if (pendingNote && knownReviewIds.has(`comment:${pendingNote.id}`)) clearPendingNote();
+    reviewOutbox = reviewOutbox
+      .map(batch => ({ ...batch, items: batch.items.filter(item => !knownReviewIds.has(item.id)) }))
+      .filter(batch => batch.items.length);
+    reviewStateProblem = '';
+    persistReviewLocal();
+    if (localAhead) scheduleCaptionDraftSave();
+    if (reviewLoaded) {
+      for (const submission of reviewSubmissions) {
+        const previous = previousStatuses.get(submission.id);
+        if (previous === submission.status) continue;
+        if (submission.status === 'sent') toast('Review sent to the agent.', 'ok', 4500);
+        else if (submission.status === 'failed') toast('Delivery not confirmed. The review is still saved in the project.', 'error', 6500);
+      }
+    }
+    reviewLoaded = true;
+    captionEditorKey = '';
+    drawCaptionEditor(segmentAt(S.time), films.get(segmentAt(S.time)?.film));
+    drawSubmitButton();
+  } catch (error) {
+    reviewStateProblem = `Review status could not be loaded. ${error instanceof TypeError ? 'The preview server is not answering.' : String(error?.message || error)}`;
+    captionEditorKey = '';
+    drawCaptionEditor(segmentAt(S.time), films.get(segmentAt(S.time)?.film));
+    drawSubmitButton();
+  } finally { reviewPolling = false; }
+}
+
+function startReviewPolling() {
+  loadReviewState();
+  setInterval(loadReviewState, 1500);
+}
+
 // The notes file can be ticked off by someone else while the page is open.
 function refreshNotes() { if (Date.now() - notesAt > 2000) loadNotes(); }
 addEventListener('focus', refreshNotes);
@@ -1421,29 +1778,56 @@ function noteProblem(message) {
   $('noteProblem').textContent = message || '';
   $('noteProblem').hidden = !message;
 }
-$('note').addEventListener('input', () => noteProblem(''));
+$('note').addEventListener('input', () => { noteProblem(''); drawSubmitButton(); });
 
 function escapeNote() {
   const input = $('note');
   input.value = '';
+  clearPendingNote();
   noteProblem('');
   input.blur();
 }
 
 let saving = false;
-$('composer').addEventListener('submit', async event => {
-  event.preventDefault();
+
+function savePendingNote(text) {
+  const time = cutTime();
+  const location = /^(.+?) @ (?:recording )?([\d.]+)s(?: \(close\))?$/.exec(R.where);
+  pendingNote = {
+    id: randomId(), body: text,
+    time, frame: Math.round(time * FPS),
+    scene: location?.[1] || R.where || 'edit',
+    sceneTime: location ? Number(location[2]) : null,
+    line: `${stamp(time)} (frame ${Math.round(time * FPS)}) ${R.where || 'edit'}: ${text}`,
+  };
+  try { localStorage.setItem(`preview.${reviewKey}:pending-note`, JSON.stringify(pendingNote)); }
+  catch { reviewStorageProblem = 'Browser storage is unavailable; keep this page open until the comment is saved.'; }
+}
+
+function clearPendingNote() {
+  pendingNote = null;
+  try { localStorage.removeItem(`preview.${reviewKey}:pending-note`); }
+  catch { reviewStorageProblem = 'Browser storage is unavailable; the comment may return after reload.'; }
+}
+
+async function saveNote({ report = true } = {}) {
   const input = $('note');
   const text = input.value.replace(/\s+/g, ' ').trim();
-  if (!text || saving) return;
+  if (!text || saving) return false;
   saving = true;
-  const time = cutTime();
-  const line = `${stamp(time)} (frame ${Math.round(time * FPS)}) ${R.where || 'edit'}: ${text}`;
+  if (!pendingNote || pendingNote.body !== text) savePendingNote(text);
+  const submittedId = pendingNote.id;
   const before = notes ? notes.length : 0;
   try {
-    const response = await fetch('notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ line }) });
-    if (!response.ok) throw new Error(`The server answered ${response.status}.`);
-    input.value = '';
+    const response = await fetch('notes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: submittedId, line: pendingNote.line }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `The server answered ${response.status}.`);
+    if (input.value.replace(/\s+/g, ' ').trim() === text) input.value = '';
+    if (pendingNote?.id === submittedId) clearPendingNote();
     input.blur();
     noteProblem('');
     await loadNotes();
@@ -1452,12 +1836,104 @@ $('composer').addEventListener('submit', async event => {
     // The new row lights up where the eye already is, so no message has to cover the box.
     const fresh = notes && notes.length > before ? list.querySelector('li:last-child .note') : null;
     if (fresh) { fresh.classList.add('fresh'); setTimeout(() => fresh.classList.remove('fresh'), 1500); }
+    return true;
   } catch (error) {
     const why = error instanceof TypeError ? 'The preview server is not answering.' : String(error?.message || error);
-    if (drawerOpen) noteProblem(`Not saved. ${why} Press Enter to try again.`);
-    else toast(`The note was not saved. ${why} Your text is still in the box.`, 'error', 6000);
-  } finally { saving = false; }
+    if (report && drawerOpen) noteProblem(`Not saved. ${why} Press Enter to try again.`);
+    else if (report) toast(`The comment was not saved. ${why} It is kept in this browser.`, 'error', 6000);
+    return false;
+  } finally { saving = false; drawSubmitButton(); }
+}
+
+$('composer').addEventListener('submit', async event => {
+  event.preventDefault();
+  await saveNote();
 });
+
+function splitReviewItems(items) {
+  const groups = [];
+  let group = [], size = 0;
+  for (const item of items) {
+    const itemSize = JSON.stringify(item).length + 120;
+    if (group.length && (group.length >= 200 || size + itemSize > 18000)) {
+      groups.push(group);
+      group = [];
+      size = 0;
+    }
+    group.push(item);
+    size += itemSize;
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
+function submissionPrompt(batch) {
+  const items = batch.items.map((item, index) => {
+    const sceneTime = Number.isFinite(item.sceneTime) ? `${item.sceneTime.toFixed(2)}s` : 'not available';
+    const details = [
+      `${index + 1}. ${item.type === 'caption' ? 'Caption edit' : 'Comment'} (${item.id})`,
+      `   Cut time: ${stamp(item.time)}; frame: ${item.frame}; scene: ${item.scene}; scene time: ${sceneTime}`,
+      `   Old text: ${JSON.stringify(item.oldText)}`,
+      `   New text: ${JSON.stringify(item.newText)}`,
+    ];
+    if (item.type === 'caption') details.push(`   Caption ID: ${item.captionId}`);
+    return details.join('\n');
+  });
+  return [
+    'The reviewer submitted feedback from the promo-film viewer. Please address each item in the current film project.',
+    `Submission ID: ${batch.submissionId}. This ID is a delivery deduplication key; do not process it twice.`,
+    '',
+    ...items,
+  ].join('\n');
+}
+
+async function submitReview() {
+  if (reviewSubmitting) return;
+  reviewSubmitting = true;
+  drawSubmitButton();
+  try {
+    if ($('note').value.replace(/\s+/g, ' ').trim()) await saveNote({ report: false });
+    const fresh = collectReviewItems().filter(item => !outboxHasItem(item.id));
+    for (const items of splitReviewItems(fresh)) {
+      reviewOutbox.push({ submissionId: randomId(), reviewer: REVIEWER, items });
+    }
+    persistReviewLocal();
+    if (!reviewOutbox.length) {
+      toast('There are no new comments or caption changes to submit.', '', 3000);
+      return;
+    }
+
+    for (const batch of [...reviewOutbox]) {
+      const response = await fetch('review/submit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...batch, drafts: [...reviewDrafts.values()] }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.accepted !== true) {
+        throw new Error(result.error || `The server answered ${response.status}.`);
+      }
+      if (Array.isArray(result.knownItemIds)) knownReviewIds = new Set(result.knownItemIds);
+      reviewOutbox = reviewOutbox.filter(item => item.submissionId !== batch.submissionId);
+      persistReviewLocal();
+      if (pendingNote && knownReviewIds.has(`comment:${pendingNote.id}`)) clearPendingNote();
+    }
+    await loadReviewState();
+    if (!REVIEWER) toast('Saved to review/submissions.json; not sent to the agent in a plain browser.', '', 6500);
+    else if (reviewCanvasConnected) toast('Saved; the review canvas is delivering the submission.', '', 5000);
+    else toast('Saved to review/submissions.json. The review canvas is not connected yet.', '', 6500);
+  } catch (error) {
+    const saved = reviewStorageProblem
+      ? 'Browser storage could not save a retry copy.'
+      : 'The review remains in this browser outbox.';
+    const why = error instanceof TypeError ? 'The preview server is not answering.' : String(error?.message || error);
+    toast(`Delivery not confirmed. ${saved} ${why}`, 'error', 7500);
+  } finally {
+    reviewSubmitting = false;
+    drawSubmitButton();
+  }
+}
+$('submitBtn').addEventListener('click', submitReview);
 
 // ------------------------------------------------------------ export
 // Quick draft and Export video run deliver.mjs on the server. The sheet shows how it is going,
@@ -1676,7 +2152,7 @@ async function refreshOnce(work) {
 }
 
 // ------------------------------------------------------------ the server connection
-const link = { events: null, interrupted: false, lost: false, timer: 0 };
+const link = { events: null, opened: false, interrupted: false, lost: false, timer: 0 };
 
 function connect() {
   link.events?.close();
@@ -1685,9 +2161,11 @@ function connect() {
   events.onopen = () => {
     clearTimeout(link.timer);
     link.timer = 0;
-    if (!link.interrupted) return;
+    const recovered = link.opened && link.interrupted;
+    link.opened = true;
     link.interrupted = false;
     if (link.lost) { link.lost = false; clearPill(); }
+    if (!recovered) return;
     request(null);
     pollExport();
   };
@@ -1731,6 +2209,7 @@ async function boot() {
   // A scene the edit does not play is as long as its film says, so its length comes later.
   if (S.total) seek(wanted); else if (wanted) S.want = wanted;
   loadNotes();
+  startReviewPolling();
   pollExport();
   if (docked() && prefs.get('drawer', false) === true) setDrawer(true);
   await preloadFilms();
