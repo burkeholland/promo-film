@@ -44,8 +44,14 @@ its own render code in frames, one per state. `examples/web-frontend-kit/` is th
 | `windows.mjs` | The Windows 11 taskbar that slides up, and the quick settings flyout (Wi-Fi, Bluetooth, Airplane mode) |
 | `edge.mjs` | Microsoft Edge on Windows 11 (light): one tab, toolbar and address bar, drawn, not screenshot-matched. `buildEdge(parent, { x, y, w, h })`, then `pose({ title, url, focus, selected, closing })` each frame; the page inside is the caller's, built into the returned `view`. Load `EDGE_ICONS`. |
 | `minimize.mjs` | The app minimizing to its taskbar button and coming back, drawn. `buildMinimize(win)` and `poseMinimize(...)` (the button lights, the window shrinks away), `poseRestore(...)` (it grows back). |
+| `mesh-dots.mjs` | The app's image generation placeholder ("Organic Bloom"), ported from its source and stepped once at build, so a frame depends only on t. `buildMeshDots(parent, { w, h, seed, ink, seconds, lead, size })`, then `pose(t)`. `litAt(t)` scores a seed. |
+| `imagegen.mjs` | A generated image in the thread, from source: `buildImageRow(tl, { src, start, land, seed })` (the shimmering label, the dots, the crossfade) and `buildImageGroup(tl, { srcs, start, times })` (several at once: one shared placeholder and pictures that arrive one by one). Load `IMAGE_ICONS`. |
+| `preview-dialog.mjs` | The full-size image preview, from source: the app's fit, Previous and Next, the zoom pill, the growth from the thumbnail and the double click zoom. `buildPreview(pops, { srcs, natural })`, then `pose(t, { from, open, shut, index, over, zoom })`. Load `PREVIEW_ICONS`. |
+| `browser-panel.mjs` | The app's browser panel, from source, with a live HTML page in an iframe. `await buildBrowserPanel(parent, { x, y, w, h, url, title, src })`, then `pose({ scroll, over })`. Load `BROWSER_ICONS`. |
+| `settings.mjs` | The Settings dialog on its Sessions page, with the app's nav and words, down to the "Made with AI" switch and the rows under it. The page scrolls: `buildSettings(win, { handle })`, then `setScroll(y)` and `setSwitch(u)`, with `toggleAt(y)` for where the switch is at a scroll. Load `SETTINGS_ICONS`. |
 | `graphics.mjs` | A dark GitHub board for title cards and charts: Mona Sans, grain, glow, SVG helpers, `arrive()` |
 | `card.mjs` | Title and end cards from data: `card(name, { blocks })` is the whole scene (see `references/scenes.md`). Blocks are `{ app }`, `{ words }`, `{ setting }` and `{ automation }` (an automation as a card that shows running, then what it did); any block takes `move: { at, dy, dur }` to slide down or up from `at`. |
+| `slide.mjs` | A slide set like a title card: the app's loading dots over a line or two, on from the first frame. `export default slide('name', ['First line', 'second line'], { seed, lead })` is the whole scene, and the SRT gets the lines as one. Needs `mesh-dots.mjs`. |
 | `film.css` | Every class the builders use |
 | `assets/` | Wallpaper, app icon, avatar, provider logos, fonts, and Lucide icons in `icons/`. Name any Lucide icon and it is downloaded the first time it is asked for (or ahead of time: `node tools/icons.mjs NAME ...`). |
 
@@ -80,8 +86,10 @@ placeMenuHl(picker.menuHl, row)  placeListHl(flyHl, L, row)  // the hover highli
 //  Hide the highlight for row -1; only call its placement helper with a valid row.
 popIn(node, t, start, .2)   popInOut(node, t, start, end)    // menus open and close like the app's
 
-const S = buildSession(ui, { title, branch, chip, mode });
-//  S.page  S.composer.running(on)  S.rename(text)  S.tl
+// commit: 0 and merge: false: no Commit button (the app shows it only with uncommitted changes)
+// and no Agent merge (only on a pull request). S.setCommit(n) brings Commit up as files change.
+const S = buildSession(ui, { title, chip, mode, commit, merge });
+//  S.page  S.composer.running(on)  S.rename(text)  S.setCommit(n)  S.tl
 const tl = S.tl;
 const item = tl.row({ icon: 'search', text: 'Searched src/**/date*' });   // also: code, took, diff: [86, 0], detail, nest
 tl.model(AION, 'Local');            // "Model changed to ... · Local"
@@ -113,7 +121,7 @@ tl.answer(text);                                          // the "Answer:" row u
 tl.finish(DURATION, { endAt: t => tl.end(t) + Q.lift * shown(t) });   // the thread scrolls clear of the card
 
 // A film with no voice (graphics.mjs)
-const caption = buildCaptions([{ from, to, parts: ['lit from the start, ', ['lit at 2.4 s', 2.4]] }]);   // caption(t) in pose
+const caption = buildCaptions([{ from, to, parts: ['lit from the start, ', ['lit at 2.4 s', 2.4]] }]);   // caption(t) in pose; left and bottom (CSS lengths) move one caption, \n breaks its line
 const line = words(card, 'Words that [rise]', { size, weight, accent });  rise(line, t, start, step);     // title cards
 ```
 

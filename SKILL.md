@@ -58,10 +58,12 @@ or the audio changes. Speed of each review round matters more than polish on any
 - "Give me a 4K clip of just the part where the local model runs." (or "as a GIF")
 - "Too much zoom in the automations part, and the cut at 1:12 is harsh."
 
-**Review** in the live preview (the agent gives you a link). Space plays, the arrow keys step a
-frame (Shift for a second), `[` and `]` jump between parts, L loops the part you are in, and
-**N writes a note at the frame you are on**. `?` lists every key. Notes are saved with the exact
-time and scene, so "this is too fast" is enough. Or just say the time: "at 0:42 ...".
+**Review** in the live preview (the agent gives you a link). The Caption box below the picture
+edits the caption at the playhead and pauses playback on the first keystroke. Space plays, the
+arrow keys step a frame (Shift for a second), `[` and `]` jump between parts, L loops the part
+you are in, and **N writes a note at the frame you are on**. `?` lists every key. Press **Submit**
+to send all unsent caption edits and comments to the agent. In a plain browser they are saved in
+`review/` but not sent; open the Promo Film Review canvas to deliver them to this session.
 
 **You get** `build/<name>.mp4` (1920 x 1080, 30 fps, H.264, sound at -14 LUFS), `build/<name>.srt`
 captions, and a list of everything that was made up, so nothing false ships by accident. The
@@ -131,6 +133,9 @@ Each of these cost a round of review, or a day, the first time.
 14. **Answer before working.** A note from the person gets a one line reply saying what you will
    do, then the work. Each delivery says what changed, what you decided on your own, and what
    you could not check.
+15. **Captions say what "it" is.** Never a bare "it" in a caption or on a card. The viewer may have
+   missed the shot before, so name the thing: "Copilot generates the image right in the session",
+   not "Copilot generates it right in the session".
 
 ## Workflow
 
@@ -202,14 +207,35 @@ you which rule above it broke. Fix the cause, do not pad the time.
 
 1. Send the preview link, the one `node preview.mjs` printed (add `#t=72.4` to open at a moment,
    `?scene=<name>` for one scene: `http://127.0.0.1:4747/<name>/?scene=<scene>#t=3`).
-2. Read `review/notes.md`. Each note has the time in the cut, the frame, the scene and the scene's
+2. In Copilot, open the `promo-film-review` canvas with the Preview URL printed above:
+   `open_canvas({ canvasId: "promo-film-review", instanceId: "film-review", input: { previewUrl: "<Preview URL>" } })`.
+   The canvas embeds that local preview and routes submitted feedback to this session. To add the
+   canvas at user scope, install the published `extensions/promo-film-review` folder; installing
+   an extension reloads the canvas registry, so the current session does not need a restart.
+3. Edit the caption in the box below the picture. Edits save to `review/captions.json` and follow
+   the caption's stable scene ID if its timing changes or another caption has the same text.
+   Submit sends changed captions and comments together. Each item includes its cut time, frame,
+   scene, scene time, and old and new text. A plain browser saves submissions to
+   `review/submissions.json` but cannot deliver them to the agent without the canvas.
+4. Read `review/notes.md`. Each note has the time in the cut, the frame, the scene and the scene's
    own time, for example `1:12.40 (frame 2172) automations @ 3.25s: cut is harsh`.
-3. Fix, tick the box (`- [x]`), answer in a sentence per note. If a note is vague, translate it
+5. Fix, tick the box (`- [x]`), answer in a sentence per note. If a note is vague, translate it
    with the table in [references/direction.md](references/direction.md) before guessing.
 
 When they want a file instead: **Quick draft** in the preview, or `node deliver.mjs --draft`
 (`render --all --draft`, then `compose --draft`), makes `build/<name>-draft.mp4`, and the preview's
 **Download** link points straight to that MP4. Only changed films render again.
+
+When a team reviews it together: `node publish.mjs` puts the video in Promo Studio
+(https://studio.postrboard.com by default) and prints the studio link. It pushes the project to
+one private repo shared by every video, `<you>/promo-videos`, in a folder named `NAME`
+(`--repo owner/name`, `--branch`, `--path` change that), makes the studio project or reuses it,
+and uploads the recording and other media Git skips (`assets/video/`, `assets/sounds/`) as project
+assets. `--milestone` also uploads `build/<name>.mp4` as a milestone version. Run it again after
+each change: it only sends what changed, and says "Up to date" when nothing did. The first run
+opens the studio to Allow it; the key is saved in `~/.promo-studio/config.json`, never in the
+project (`PROMO_STUDIO_TOKEN` and `PROMO_STUDIO_URL` override it, for CI). Needs `gh` signed in.
+Signing in to the studio needs a person: when it opens the Allow page, tell them.
 
 ### 6. Deliver
 
@@ -251,9 +277,10 @@ the lines the films show on screen.
 
 | Command | Makes | Takes |
 | --- | --- | --- |
-| `node preview.mjs` | Live player with sound, a notes drawer, updates on save without stopping playback, and Quick draft / Export video / Download buttons, at `http://127.0.0.1:4747/<name>/`. Every project's preview shares that port, each under its own name. | instant |
+| `node preview.mjs` | Live player with sound, caption editor, Notes, Submit, Quick draft / Export video / Download, and updates on save without stopping playback. Submit saves to `review/`; the Promo Film Review canvas delivers it to the agent. Every project's preview shares `http://127.0.0.1:4747/`, each under its own name. | instant |
 | `node deliver.mjs` | Everything a delivery needs: final video, storyboard, layout checks, captions, made-up list, and `build/<name>-delivery.md` | ~3x real time, seconds if nothing changed |
 | `node deliver.mjs --draft` | Review cut with sound, `build/<name>-draft.mp4` | about real time |
+| `node publish.mjs [--milestone]` | The video in Promo Studio for team review: pushes the folder to `<you>/promo-videos`, makes or reuses the studio project, uploads the recording (and `build/<name>.mp4` with `--milestone`), prints the link. Safe to run again. | seconds, plus upload |
 | `node render.mjs --scene S --sheet` | 12 frames of a scene on one picture | ~10 s |
 | `node render.mjs --scene S --stills 4,5.5` | Exact moments as PNG (`--sheet` adds the picture) | ~8 s |
 | `node render.mjs --all --sheet` | Storyboard: first, middle, last frame of every film | ~5 s a film |

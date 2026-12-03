@@ -24,6 +24,7 @@
 | `warning: "..." is cut off by N px at the side of .x` | The text is longer than its box. Shorten it, widen the box, or, if the cut is meant (a long path, a scrolling list), put `data-clip` on the box. "(the edge of the desktop)" means it runs past the stage itself. |
 | `warning: "..." runs N px off the frame` | Big text past the edge of the picture, usually under a camera move. Move the text or end the move sooner. |
 | `warning: the caption "..." covers the pointer` | Move the caption, or time it so it is gone before the pointer gets there. |
+| `warning: the caption "..." is up N s and needs M s at 15 characters a second` | The words need more time. Hold the caption longer, or give the beat more time in the edit. `node tools/pace.mjs` lists every caption in the cut with its time and pace. |
 | Every film is stale after a change to `card.mjs`, `film.js` or `graphics.mjs` that only touched comments or `info` | The cache cannot tell. Render `--stills` of a few scenes, compare with stills from before, and when nothing moved, `node render.mjs --all --stamp` marks every film up to date. |
 
 ## Composing
