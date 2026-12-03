@@ -1,5 +1,5 @@
 // A session: the page the app shows once a prompt is sent. The header names
-// the session and its branch, the timeline lists what Copilot does as it
+// the session, the timeline lists what Copilot does as it
 // works, and the composer stays at the bottom. Measured from screenshots 03
 // and 08 (assets/screens), in window px of our 1372 x 739 window.
 import { clamp, random, span } from './motion.mjs';
@@ -66,11 +66,15 @@ function terminalApp(parent, x, y) {
   return place(svg, x, y);
 }
 
-function buildHeader(page, { title, branch, commit: changed = 2 }) {
+// The actions are one flex row held against the right edge, 4.5 px apart
+// (WorkspaceHeaderActions.tsx), so a button that is not there lets the ones to its
+// left close up. The app shows Commit only with uncommitted changes (min-w-[7rem],
+// WorkspaceView.tsx), and an Agent merge option only on a pull request. `commit: 0`
+// and `merge: false` leave them out, and setCommit(n) changes the count as files change.
+function buildHeader(page, { title, commit: changed = 2, merge: withMerge = true }) {
+  // The title group is the session's name alone (WorkspaceHeaderTitleGroup.tsx).
   const head = place(h('div', 'shead', page), MAIN + 13, 26.2);
   const name = h('span', 't', head, title);
-  h('span', 'hs', head, '·');
-  h('span', 'br', head, branch);
   // Buttons are 28 tall; children sit inside a 1 px border.
   const button = (x, w, divide) => {
     const b = place(h('div', 'hbtn', page), x, 23, w, 28);
@@ -84,26 +88,42 @@ function buildHeader(page, { title, branch, commit: changed = 2 }) {
   const term = button(1032.2, 56, 28);
   terminalApp(term, 5, 5);
   chevron(term, 35);
-  const commit = button(1093.2, 98);
-  icon(commit, 'git-commit-horizontal', 7, 5, 16, FG);
-  label(commit, `Commit (${changed})`, 26.7, 3, { size: 12.5 });
+  const commit = button(0, 112);
+  icon(commit, 'git-commit-horizontal', 14, 5, 16, FG);
+  const commitText = label(commit, '', 33.7, 3, { size: 12.5 });
   const merge = button(1195.7, 136, 108);
   icon(merge, 'git-merge', 7, 5, 16, FG);
   label(merge, 'Agent merge', 27.3, 3, { size: 12.5 });
   chevron(merge, 115);
+  merge.style.visibility = withMerge ? 'inherit' : 'hidden';
   icon(page, 'panel-right', W - 30, 29, 16, '#4e5965');
-  return { head, name };
+  const GAP = 4.5;
+  const setCommit = count => {
+    const text = `Commit (${count})`;
+    if (commitText.textContent !== text) commitText.textContent = text;
+    commit.style.visibility = count > 0 ? 'inherit' : 'hidden';
+    let right = withMerge ? 1195.7 - GAP : 1331.7;
+    if (count > 0) {
+      right -= 112;
+      commit.style.left = px(right);
+      right -= GAP;
+    }
+    term.style.left = px(right - 56);
+    play.style.left = px(right - 56 - GAP - 56);
+  };
+  setCommit(changed);
+  return { head, name, setCommit };
 }
 
-function buildComposer(page, { chip, placeholder, prompt, mode }) {
-  const box = place(h('div', 'composer', page), COMPOSER.x, COMPOSER.y, COMPOSER.w, COMPOSER.h);
+function buildComposer(page, { chip, placeholder, prompt, mode, frame = COMPOSER }) {
+  const box = place(h('div', 'composer', page), frame.x, frame.y, frame.w, frame.h);
   const field = buildField(box, placeholder, prompt);
   const bar = place(h('div', 'cbar', box), 8, 58);
   icon(h('div', 'cbtn sq', bar), 'plus', 6.64, 6.64, 16, MUTED);
   const modeChip = h('div', 'cbtn', bar, mode);
   const chipNode = h('div', 'cbtn', bar, chip);
   // Right side items keep the home composer's distances from the right edge.
-  const right = COMPOSER.w - 766;
+  const right = frame.w - 766;
   const eye = place(h('div', 'eyebtn', box), right + 662.3, 60.64, 24, 24);
   icon(eye, 'eye-off', 3, 3, 16, '#6e7781');
   icon(box, 'mic', right + 698.84, 64.64, 16, MUTED);
@@ -250,13 +270,13 @@ function bursts(n, t0, t1, seed) {
 // What Copilot did, top to bottom. Items are laid out as they're added; each
 // shows from its `at` time. The view sticks to the bottom as items arrive,
 // scrolling there smoothly.
-export function makeTimeline(page, bottom, top = VIEW_TOP) {
-  const view = place(h('div', 'tlview', page), MAIN, top, W - MAIN, bottom - top);
-  const content = place(h('div', 'tlcontent', view), 0, 0, W - MAIN);
+export function makeTimeline(page, bottom, top = VIEW_TOP, { col = COL, viewW = W - MAIN } = {}) {
+  const view = place(h('div', 'tlview', page), MAIN, top, viewW, bottom - top);
+  const content = place(h('div', 'tlcontent', view), 0, 0, viewW);
   const fadeH = 30;
-  place(h('div', 'tlfade', view), 0, bottom - top - fadeH, W - MAIN, fadeH);
+  place(h('div', 'tlfade', view), 0, bottom - top - fadeH, viewW, fadeH);
   const viewH = bottom - top;
-  const x0 = COL.x - MAIN;
+  const x0 = col.x - MAIN;
   const items = [];
   const groups = [];
   let open = null;
@@ -283,7 +303,7 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
   // is [added, removed] lines, in green and red (screenshot 04).
   const row = ({ icon: name, logo: brand, color = TL_ICON, text, detail, arg, code, effort, took, diff, nest = 0 }) => {
     const x = x0 + nest * NEST;
-    const node = place(h('div', 'trow', content), x, 0, COL.w - nest * NEST, ROW);
+    const node = place(h('div', 'trow', content), x, 0, col.w - nest * NEST, ROW);
     if (name) icon(node, name, 0, 6, 16, color);
     if (brand) {
       // The Microsoft logo's squares fill 13/16 of its box.
@@ -292,7 +312,7 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
     }
     const line = label(node, '', 22, 4, { color: MUTED });
     line.classList.add('tt');
-    line.style.maxWidth = px(COL.w - nest * NEST - 22);
+    line.style.maxWidth = px(col.w - nest * NEST - 22);
     h('span', null, line, text);
     if (detail) {
       h('span', 'dot', line, '·');
@@ -332,7 +352,7 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
     h('i', 'aline', item.node);
     image(item.node, 'avatar', picture, 20, 7, 14, 14);
     item.line.style.left = px(42);
-    item.line.style.maxWidth = px(COL.w - 42);
+    item.line.style.maxWidth = px(col.w - 42);
     h('span', 'q', item.line, text);
     return item;
   };
@@ -351,7 +371,7 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
   // edge.
   const media = (sizes, draw, { nest = 0, gap = 8 } = {}) => {
     const height = Math.max(...sizes.map(s => s[1]));
-    const node = place(h('div', 'trow', content), x0 + 22 + nest * NEST, 0, COL.w - 22 - nest * NEST, height);
+    const node = place(h('div', 'trow', content), x0 + 22 + nest * NEST, 0, col.w - 22 - nest * NEST, height);
     let x = 0;
     const tiles = sizes.map(([w, th], i) => {
       const tile = place(h('div', 'tlthumb', node), x, 0, w, th);
@@ -361,13 +381,20 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
     });
     return add({ kind: 'media', nest, tiles, h: height }, node);
   };
+  // Anything else in the thread, in line with the rows: a node of a known
+  // height that `draw` fills.
+  const block = (height, draw, { kind = 'media' } = {}) => {
+    const node = place(h('div', 'trow', content), x0, 0, col.w, height);
+    draw(node);
+    return add({ kind, h: height }, node);
+  };
   const bubble = text => {
-    const wrap = place(h('div', 'bwrap', content), x0, 0, COL.w);
+    const wrap = place(h('div', 'bwrap', content), x0, 0, col.w);
     h('div', 'bubble', wrap, text);
     return add({ kind: 'bubble' }, wrap);
   };
   const md = (source, { nest = 0 } = {}) => {
-    const node = place(h('div', 'md', content), x0 + nest * NEST, 0, COL.w - nest * NEST);
+    const node = place(h('div', 'md', content), x0 + nest * NEST, 0, col.w - nest * NEST);
     const tokens = markdown(node, source);
     const item = add({ kind: 'md', nest, tokens, times: tokens.map(() => Infinity), shown: 0 }, node);
     // Measured on screen, then scaled back to window px.
@@ -387,7 +414,7 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
 
   // The working row: a spinner and the time so far, under the last item
   // while Copilot works. `elapsed(t)` is the seconds to show.
-  const workNode = place(h('div', 'trow', content), x0, 0, COL.w, ROW);
+  const workNode = place(h('div', 'trow', content), x0, 0, col.w, ROW);
   const workSpin = spinner(workNode, 8, 13.9);
   const workText = label(workNode, '', 22, 4, { color: MUTED });
   // `on(t)` says when it shows: from `from` to `to` unless a scene gives
@@ -409,6 +436,7 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
     return last;
   };
   const bottomOf = (item, t) => {
+    if (item.bottomAt) return item.bottomAt(t);
     if (item.kind !== 'md') return item.h;
     const n = shownTokens(item, t);
     return n ? item.bottoms[n - 1] : 0;
@@ -477,20 +505,20 @@ export function makeTimeline(page, bottom, top = VIEW_TOP) {
   // Where an item is on screen at t, in window px.
   const where = (item, t) => {
     const s = scroll ? scroll[clamp(Math.round(t * 1000), 0, scroll.length - 1)] : 0;
-    return { x: MAIN + (item.nest || 0) * NEST + x0, y: top + item.y - s, w: COL.w, h: item.h };
+    return { x: MAIN + (item.nest || 0) * NEST + x0, y: top + item.y - s, w: col.w, h: item.h };
   };
 
-  return { view, content, items, row, model, ask, answer, agent, media, bubble, md, stream, work, finish, pose, where, end };
+  return { view, content, items, columnWidth: col.w, row, model, ask, answer, agent, media, block, bubble, md, stream, work, finish, pose, where, end };
 }
 
 // ---------------------------------------------------------------- page
-export function buildSession(ui, { title = 'New session', branch = 'local-auto/master', commit, chip = DEFAULT_CHIP, mode = INTERACTIVE.label, placeholder = SESSION_PLACEHOLDER, prompt = '' } = {}) {
+export function buildSession(ui, { title = 'New session', commit, chip = DEFAULT_CHIP, mode = INTERACTIVE.label, placeholder = SESSION_PLACEHOLDER, prompt = '', col, viewW, frame = COMPOSER, merge } = {}) {
   const page = h('div', 'layer', ui);
-  const header = buildHeader(page, { title, branch, commit });
-  const composer = buildComposer(page, { chip, placeholder, prompt, mode });
-  const tl = makeTimeline(page, COMPOSER.y - 6);
+  const header = buildHeader(page, { title, commit, merge });
+  const composer = buildComposer(page, { chip, placeholder, prompt, mode, frame });
+  const tl = makeTimeline(page, frame.y - 6, undefined, { col, viewW });
   // The composer is drawn above the timeline's fade.
   page.appendChild(composer.box);
   const rename = text => { if (header.name.textContent !== text) header.name.textContent = text; };
-  return { page, header, composer, tl, rename };
+  return { page, header, composer, tl, rename, setCommit: header.setCommit };
 }
