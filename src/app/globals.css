@@ -3793,6 +3793,209 @@ kbd {
   border-radius: 999px;
 }
 
+/* People picker */
+
+.picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-input.input {
+  height: 40px;
+  padding-left: 38px;
+  border-radius: 999px;
+}
+
+.picker-icon,
+.picker-spin {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-4);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.picker-icon {
+  left: 14px;
+}
+
+.picker-spin {
+  right: 14px;
+}
+
+.picker-spin.spin {
+  animation: picker-spin 0.9s linear infinite;
+}
+
+@keyframes picker-spin {
+  from {
+    transform: translateY(-50%) rotate(0deg);
+  }
+  to {
+    transform: translateY(-50%) rotate(360deg);
+  }
+}
+
+.picker-list {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  max-height: 296px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  list-style: none;
+}
+
+.picker-list[hidden] {
+  display: none;
+}
+
+.picker-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.picker-option[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.picker-option .who,
+.picker-chosen .who {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+
+.picker-option strong,
+.picker-chosen strong {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-option small,
+.picker-chosen small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.picker-note {
+  padding: 10px 12px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.picker-note.error {
+  color: var(--danger);
+}
+
+.picker-chosen {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+}
+
+.picker-chosen .icon-btn {
+  color: var(--ink-3);
+}
+
+.add-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* In the People dialog the add row sits at the bottom, so the results open upward. */
+.dialog .add-person .picker-list {
+  top: auto;
+  bottom: calc(100% + 6px);
+  max-height: 240px;
+}
+
+.add-person .select {
+  width: auto;
+  height: 40px;
+  border-radius: 999px;
+}
+
+.add-person .btn {
+  height: 40px;
+}
+
+.person .select {
+  width: auto;
+  height: 32px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.person .chip.quiet {
+  background: var(--surface-3);
+  color: var(--ink-3);
+}
+
+.admin-card {
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.admin-list {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+}
+
+.admin-list .person + .person {
+  border-top: 1px solid var(--line);
+}
+
+.composer.viewer-note {
+  justify-content: center;
+  margin: 0;
+  font-size: 13px;
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .add-person {
+    flex-wrap: wrap;
+  }
+
+  .add-person .picker,
+  .add-person .picker-chosen {
+    flex-basis: 100%;
+  }
+
+  .add-person .select {
+    flex: 1;
+  }
+}
+
 .mobile-only {
   display: none;
 }

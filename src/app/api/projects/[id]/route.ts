@@ -6,6 +6,6 @@ type Context = { params: Promise<{ id: string }> };
 export const GET = route(async (request, { params }: Context) => {
   const actor = await requireActor(request);
   const { id } = await params;
-  await requireProjectAccess(id, actor, "view");
-  return json({ project: await getProjectSnapshot(id) });
+  const { role } = await requireProjectAccess(id, actor, "view");
+  return json({ project: await getProjectSnapshot(id), role });
 });

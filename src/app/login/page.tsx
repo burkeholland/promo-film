@@ -64,9 +64,7 @@ export default async function LoginPage() {
             <p className="fine">Only on a development server. Production turns this off.</p>
           </form>
         ) : null}
-        {githubEnabled ? (
-          <p className="fine">For members of the GitHub and Microsoft organizations.</p>
-        ) : !devEnabled ? (
+        {githubEnabled ? null : !devEnabled ? (
           <div className="banner banner-error" role="alert">
             GitHub sign-in isn&apos;t set up on this server yet.
           </div>

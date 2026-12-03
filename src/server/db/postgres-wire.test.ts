@@ -33,6 +33,7 @@ describe("PostgreSQL wire path", () => {
     tokenId: null,
     scope: null,
     projectIds: null,
+    siteRole: "creator",
   };
 
   beforeAll(async () => {

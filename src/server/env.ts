@@ -21,7 +21,7 @@ const developmentEnv = z.object({
   PROMO_STUDIO_URL: originSchema.default("http://localhost:3000"),
   PROMO_PREVIEW_URL: originSchema.default("http://127.0.0.1:3001"),
   PROMO_DEV_AUTH: z.enum(["0", "1"]).default("0"),
-  PROMO_ALLOWED_GITHUB_ORGS: z.string().default("github,microsoft"),
+  PROMO_ADMIN_LOGINS: z.string().default("burkeholland"),
   AUTH_GITHUB_ID: z.string().optional(),
   AUTH_GITHUB_SECRET: z.string().optional(),
   PROMO_GITHUB_WEBHOOK_SECRET: z.string().optional(),
@@ -50,7 +50,7 @@ export function env(): AppEnv {
     PROMO_STUDIO_URL: process.env.PROMO_STUDIO_URL,
     PROMO_PREVIEW_URL: process.env.PROMO_PREVIEW_URL,
     PROMO_DEV_AUTH: process.env.PROMO_DEV_AUTH,
-    PROMO_ALLOWED_GITHUB_ORGS: process.env.PROMO_ALLOWED_GITHUB_ORGS,
+    PROMO_ADMIN_LOGINS: process.env.PROMO_ADMIN_LOGINS,
     AUTH_GITHUB_ID: process.env.AUTH_GITHUB_ID,
     AUTH_GITHUB_SECRET: process.env.AUTH_GITHUB_SECRET,
     PROMO_GITHUB_WEBHOOK_SECRET: process.env.PROMO_GITHUB_WEBHOOK_SECRET,
@@ -79,10 +79,11 @@ export function env(): AppEnv {
   return parsed.data;
 }
 
-export function allowedOrgs(environment: AppEnv = env()): string[] {
+/** GitHub logins that are always site admins, so the first admin can never be locked out. */
+export function adminLogins(environment: AppEnv = env()): string[] {
   return [
     ...new Set(
-      environment.PROMO_ALLOWED_GITHUB_ORGS.split(",")
+      environment.PROMO_ADMIN_LOGINS.split(",")
         .map((value) => value.trim().toLowerCase())
         .filter(Boolean),
     ),
@@ -113,9 +114,6 @@ export function assertProductionEnvironment(environment: AppEnv = env()): void {
   const preview = new URL(environment.PROMO_PREVIEW_URL);
   if (app.origin === preview.origin || app.hostname === preview.hostname) {
     throw new Error("Production preview must use a different host and origin from the main app");
-  }
-  if (allowedOrgs(environment).length === 0) {
-    throw new Error("PROMO_ALLOWED_GITHUB_ORGS must contain at least one organization");
   }
 }
 

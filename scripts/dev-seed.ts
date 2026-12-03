@@ -2,8 +2,8 @@
  * Dev only: fills a local dev server with a review that looks like the design mock: four people,
  * five scenes, notes along the timeline, a Copilot fix ready to check and three MP4 cuts.
  *
- * Start the server with PROMO_DEV_AUTH=1, GITHUB_MOCK=1 and
- * GITHUB_MOCK_SHA=a1c9f02e4b7d3c8f9a0b1e2d3c4f5a6b7c8d9e0f (the five-scene fixture), then run
+ * Start the server with PROMO_DEV_AUTH=1, GITHUB_MOCK=1, PROMO_ADMIN_LOGINS=burke,sara (sara creates
+ * the projects) and GITHUB_MOCK_SHA=a1c9f02e4b7d3c8f9a0b1e2d3c4f5a6b7c8d9e0f (the five-scene fixture), then run
  * PROMO_STUDIO_URL=http://localhost:3200 npx tsx scripts/dev-seed.ts
  */
 import { chromium, type APIRequestContext, type Browser } from "@playwright/test";

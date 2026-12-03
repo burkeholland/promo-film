@@ -18,6 +18,7 @@ describe("isolated preview security", () => {
     tokenId: null,
     scope: null,
     projectIds: null,
+    siteRole: "creator",
   };
   let baseUrl = "";
   let capability = "";

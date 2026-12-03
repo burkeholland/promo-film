@@ -17,6 +17,7 @@ describe("milestone upload storage", () => {
     tokenId: null,
     scope: null,
     projectIds: null,
+    siteRole: "creator",
   };
   let projectId = "";
   let revisionId = "";

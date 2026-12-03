@@ -20,6 +20,7 @@ const person = (id: string, extra: Partial<Actor> = {}): Actor => ({
   tokenId: null,
   scope: null,
   projectIds: null,
+  siteRole: "creator",
   ...extra,
 });
 

@@ -1,9 +1,15 @@
 import { and, eq, gt, isNull, or } from "drizzle-orm";
-import { env } from "@/server/env";
+import { devAuthEnabled, env } from "@/server/env";
 import { getDb, schema } from "@/server/db";
 import { tokenHash } from "@/server/crypto";
-import { GitHubOrgAccessError, hasCurrentOrgMembership } from "@/server/github-auth";
-import type { ProjectRole, TokenScope } from "@/server/db/schema";
+import type { ProjectRole, SiteRole, TokenScope } from "@/server/db/schema";
+import {
+  effectiveSiteRole,
+  PROJECT_ACCESS_DENIED,
+  projectRoleAllows,
+  siteRoleAtLeast,
+  type ProjectAccess,
+} from "@/server/roles";
 
 export class HttpError extends Error {
   constructor(
@@ -24,28 +30,19 @@ export interface Actor {
   tokenId: string | null;
   scope: TokenScope | null;
   projectIds: string[] | null;
-}
-
-async function verifyCurrentOrgMembership(
-  user: Pick<
-    typeof schema.users.$inferSelect,
-    "id" | "githubId" | "githubToken" | "orgVerifiedAt"
-  >,
-): Promise<boolean> {
-  try {
-    return await hasCurrentOrgMembership(user);
-  } catch (error) {
-    if (error instanceof GitHubOrgAccessError) {
-      throw new HttpError(503, error.message);
-    }
-    throw error;
-  }
+  /** Studio-wide role: member, creator (can make projects) or admin (also manages people). */
+  siteRole: SiteRole;
 }
 
 function tokenValue(request: Request): string | null {
   const header = request.headers.get("authorization");
   if (!header?.toLowerCase().startsWith("bearer ")) return null;
   return header.slice(7).trim() || null;
+}
+
+/** Dev sign-in accounts (and their tokens) only work while dev sign-in is on. */
+export function accountUsable(user: { githubId: string }): boolean {
+  return !user.githubId.startsWith("dev:") || devAuthEnabled();
 }
 
 export async function resolveApiToken(token: string): Promise<Actor | null> {
@@ -67,8 +64,7 @@ export async function resolveApiToken(token: string): Promise<Actor | null> {
       ),
     )
     .limit(1);
-  if (!row) return null;
-  if (!(await verifyCurrentOrgMembership(row.user))) return null;
+  if (!row || !accountUsable(row.user)) return null;
   await db
     .update(schema.apiTokens)
     .set({ lastUsedAt: now })
@@ -82,6 +78,7 @@ export async function resolveApiToken(token: string): Promise<Actor | null> {
     tokenId: row.token.id,
     scope: row.token.scope,
     projectIds: row.token.projectIds,
+    siteRole: effectiveSiteRole(row.user),
   };
 }
 
@@ -101,13 +98,12 @@ export async function currentActor(request?: Request): Promise<Actor | null> {
       name: schema.users.name,
       image: schema.users.image,
       githubId: schema.users.githubId,
-      githubToken: schema.users.githubToken,
-      orgVerifiedAt: schema.users.orgVerifiedAt,
+      siteRole: schema.users.siteRole,
     })
     .from(schema.users)
     .where(eq(schema.users.id, session.user.id))
     .limit(1);
-  if (!user || !(await verifyCurrentOrgMembership(user))) return null;
+  if (!user || !accountUsable(user)) return null;
   return {
     id: user.id,
     login: user.login,
@@ -117,6 +113,7 @@ export async function currentActor(request?: Request): Promise<Actor | null> {
     tokenId: null,
     scope: null,
     projectIds: null,
+    siteRole: effectiveSiteRole(user),
   };
 }
 
@@ -126,10 +123,18 @@ export async function requireActor(request?: Request): Promise<Actor> {
   return actor;
 }
 
+/** Admin pages and APIs need a signed-in person in a browser, never an agent key. */
+export async function requireAdmin(request?: Request): Promise<Actor> {
+  const actor = await requireActor(request);
+  if (actor.tokenId) throw new HttpError(403, "Agent keys can't manage people");
+  if (!siteRoleAtLeast(actor.siteRole, "admin")) throw new HttpError(403, "Only admins can manage people");
+  return actor;
+}
+
 export async function requireProjectAccess(
   projectId: string,
   actor: Actor,
-  minimum: "view" | "comment" | "full" = "view",
+  minimum: ProjectAccess = "view",
 ) {
   if (actor.projectIds?.length && !actor.projectIds.includes(projectId)) {
     throw new HttpError(404, "Project not found");
@@ -155,8 +160,8 @@ export async function requireProjectAccess(
   }
   const role: ProjectRole =
     row.project.ownerId === actor.id ? "owner" : (row.memberRole as ProjectRole);
-  if (minimum === "full" && role !== "owner") {
-    throw new HttpError(403, "Only the project owner can change that");
+  if (minimum !== "view" && !projectRoleAllows(role, minimum)) {
+    throw new HttpError(403, PROJECT_ACCESS_DENIED[minimum]);
   }
   return { project: row.project, role };
 }
@@ -173,7 +178,7 @@ export async function requireRevision(projectId: string, revisionId: string) {
 }
 
 const scopeRank: Record<TokenScope, number> = { read: 0, comment: 1, full: 2 };
-export function scopeSatisfies(scope: TokenScope, minimum: "view" | "comment" | "full") {
+export function scopeSatisfies(scope: TokenScope, minimum: ProjectAccess) {
   const required = minimum === "view" ? 0 : minimum === "comment" ? 1 : 2;
   return scopeRank[scope] >= required;
 }

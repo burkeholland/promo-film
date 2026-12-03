@@ -43,6 +43,7 @@ export default defineConfig({
       PROMO_STUDIO_URL: baseURL,
       PROMO_PREVIEW_URL: `http://127.0.0.1:${port + 1}`,
       PROMO_DEV_AUTH: "1",
+      PROMO_ADMIN_LOGINS: "burke,sara",
       AUTH_SECRET: "playwright-test-secret-playwright-test-secret",
       PGLITE_DATA_DIR: "memory://",
       GITHUB_MOCK: "1",

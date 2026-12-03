@@ -16,6 +16,7 @@ import {
   Copy,
   KeyRound,
   LogOut,
+  ShieldCheck,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -25,6 +26,7 @@ export type User = {
   name?: string | null;
   login?: string | null;
   image?: string | null;
+  siteRole?: "member" | "creator" | "admin";
 };
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -242,6 +244,11 @@ export function AccountMenu({
           <Link className="menu-item" role="menuitem" href="/settings">
             <KeyRound aria-hidden="true" /> Agent keys
           </Link>
+          {user.siteRole === "admin" ? (
+            <Link className="menu-item" role="menuitem" href="/admin">
+              <ShieldCheck aria-hidden="true" /> Admin
+            </Link>
+          ) : null}
           <Link className="menu-item" role="menuitem" href="/signout">
             <LogOut aria-hidden="true" /> Sign out
           </Link>

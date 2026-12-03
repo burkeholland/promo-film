@@ -5,7 +5,6 @@ import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { devAuthEnabled, env } from "@/server/env";
 import {
-  GitHubOrgAccessError,
   reconcileGitHubUser,
   type GitHubProfile,
 } from "@/server/github-auth";
@@ -40,7 +39,14 @@ function developmentProvider() {
         .select()
         .from(schema.users)
         .where(eq(schema.users.githubId, githubId));
-      if (existing) return existing;
+      if (existing) {
+        const [signedIn] = await db
+          .update(schema.users)
+          .set({ lastSignInAt: new Date() })
+          .where(eq(schema.users.id, existing.id))
+          .returning();
+        return signedIn ?? existing;
+      }
       const [created] = await db
         .insert(schema.users)
         .values({
@@ -50,6 +56,7 @@ function developmentProvider() {
           name: login.charAt(0).toUpperCase() + login.slice(1),
           email: `${login}@dev.local`,
           image: `https://avatars.githubusercontent.com/${login}`,
+          lastSignInAt: new Date(),
         })
         .returning();
       return created;
@@ -65,7 +72,7 @@ const providers = [
           clientId: config.AUTH_GITHUB_ID,
           clientSecret: config.AUTH_GITHUB_SECRET,
           authorization: {
-            params: { scope: "read:user user:email repo read:org" },
+            params: { scope: "read:user user:email repo" },
           },
         }),
       ]
@@ -98,7 +105,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         Object.assign(user, { login: stored.login });
         return true;
       } catch (error) {
-        if (error instanceof GitHubOrgAccessError) return false;
         console.error("[auth] GitHub sign-in failed", error);
         return false;
       }

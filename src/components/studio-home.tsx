@@ -32,6 +32,7 @@ function Home({ user }: { user: User }) {
   const [loadError, setLoadError] = useState("");
   const [creating, setCreating] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const canCreate = user.siteRole === "creator" || user.siteRole === "admin";
 
   const load = useCallback(async () => {
     const result = await api<{ projects: Project[] }>("/api/projects");
@@ -63,9 +64,11 @@ function Home({ user }: { user: User }) {
                   : `${projects.length} projects`}
             </p>
           </div>
-          <button className="btn btn-primary" onClick={() => setCreating(true)}>
-            <Plus aria-hidden="true" /> New project
-          </button>
+          {canCreate ? (
+            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Plus aria-hidden="true" /> New project
+            </button>
+          ) : null}
         </div>
 
         {loadError ? (
@@ -82,7 +85,7 @@ function Home({ user }: { user: User }) {
               <ProjectCard key={project.id} project={project} />
             ))}
           </div>
-        ) : (
+        ) : canCreate ? (
           <div className="empty">
             <span className="empty-icon" aria-hidden="true">
               <Clapperboard />
@@ -92,6 +95,14 @@ function Home({ user }: { user: User }) {
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
               <Plus aria-hidden="true" /> New project
             </button>
+          </div>
+        ) : (
+          <div className="empty">
+            <span className="empty-icon" aria-hidden="true">
+              <Clapperboard />
+            </span>
+            <h2 className="wordmark">Nothing shared with you yet</h2>
+            <p>Ask a project owner to invite you. Projects you&apos;re invited to show up here.</p>
           </div>
         )}
       </main>
