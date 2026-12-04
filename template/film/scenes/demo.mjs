@@ -1,12 +1,12 @@
 // A standalone clip, outside the edit: the local model at work, start to end.
 // The pointer opens the model picker and switches Auto on, so the chip reads
-// "Auto · Efficiency". Then a prompt goes in, Copilot routes it to
+// "Copilot Fusion · High". Then a prompt goes in, Copilot routes it to
 // MAI Code 1.1 Flash on the device, works through it and replies. Timed for
 // the eye, not a voiceover.
 import { bezier, clamp } from '../motion.mjs';
-import { AION, DEFAULT_CHIP, DH, DW, WIN, imagesDecoded, inside, loadAssets, r3, rect } from '../kit.mjs';
+import { AION, DEFAULT_CHIP, DH, DW, WIN, imagesDecoded, inside, loadAssets, r3, rect, setModelChip } from '../kit.mjs';
 import {
-  MENU, autoRowAt, autoState, buildCard, buildCursor, buildHome, buildList, buildMenu, buildStage, buildWindow, film,
+  AUTO_CHIP, CHOSEN, LEVELS, MENU, autoRowAt, autoState, buildCard, buildCursor, buildHome, buildList, buildMenu, buildStage, buildWindow, film,
   layoutPicker, menuRowAt, placeMenuHl, pointAt, popInOut, setAuto, showText,
 } from '../app.mjs';
 import { caretOn, makePath, typing } from '../input.mjs';
@@ -23,7 +23,7 @@ const CUE = {
   chip: 1.45,
   toToggle: [1.65, .45],
   autoOn: 2.25,
-  // A look down the levels Auto brings: Efficiency is the one checked.
+  // A look down the effort levels Auto brings: High is the one checked.
   toLevel: [2.6, .45],
   // Into the prompt box, which closes the menu and takes focus.
   toField: [3.45, .55],
@@ -60,7 +60,7 @@ export default async function clipLocal() {
   const { ui, pops, session: side, showSession } = buildWindow(stage, { session: { project: 'local-auto', name: 'New session' } });
   // The chip, the menu and the list's check mark start on kit.mjs's DEFAULT_MODEL.
   const home = buildHome(ui);
-  const S = buildSession(ui, { chip: 'Auto · Efficiency' });
+  const S = buildSession(ui, { chip: AUTO_CHIP });
   const cursor = buildCursor(stage);
   const picker = buildMenu(pops);
   const { menu, menuHl } = picker;
@@ -102,7 +102,7 @@ export default async function clipLocal() {
   path.click(CUE.chip);
   path.move(inMenu(243, 4 + 15), ...CUE.toToggle, -8);
   path.click(CUE.autoOn);
-  path.move(inMenu(96, 69 + 15), ...CUE.toLevel, 10);
+  path.move(inMenu(96, LEVELS[CHOSEN].top + 15), ...CUE.toLevel, 10);
   path.move(desk(comp.x + 330, comp.y + 30), ...CUE.toField, -12);
   path.click(CUE.focus);
   path.move(desk(sendBox.x + 13, sendBox.y + 12.5), ...CUE.toSend, -14);
@@ -161,8 +161,8 @@ export default async function clipLocal() {
 
     // The picker.
     const state = auto(t);
-    const text = state.on ? 'Auto · Efficiency' : DEFAULT_CHIP;
-    if (home.chip.textContent !== text) home.chip.textContent = text;
+    const text = state.on ? AUTO_CHIP : DEFAULT_CHIP;
+    if (home.chip.textContent !== text) setModelChip(home.chip, text);
     const overChip = inside([p[0] - WIN.x, p[1] - WIN.y], L.chip);
     const pressed = path.down(t) && Math.abs(path.lastClick(t) - CUE.chip) < 1e-6;
     home.chip.style.background = pressed ? '#e8ebee' : overChip || menuOpen(t) ? '#f2f3f4' : '';
