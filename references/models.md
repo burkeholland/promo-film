@@ -32,7 +32,7 @@ Say which model you picked in your first reply, in one line, so the person knows
 
 ## Which jobs go to it
 
-The small model gets a job only when the answer is something a command prints. If the job needs
+The small model gets a job only when the answer is something a command prints, or a copy it is told exactly how to make. It never writes anything new. If the job needs
 eyes on a picture or a feel for timing, it stays with you.
 
 | Small model | Stays with the main model |
@@ -41,9 +41,9 @@ eyes on a picture or a feel for timing, it stays with you.
 | `node render.mjs --all --check` / `--stamp` and other runs that print a verdict | Drawing a screen in the kit against a screenshot |
 | `node tools/said.mjs "words"`: where a phrase is said | Choosing what the screen does under each line |
 | Finding the exact wording of a label in the app's source | Reading sheets and stills and deciding if they are right |
-| Mechanical edits: a rename across files, copying a tool back to `SKILL/template` | Anything with sound: cuts, splices, pauses |
-| Running the layout lint and listing warnings | Reading review notes and deciding the fix |
-| `python tools/transcribe.py` after a new take, then report failing cues | Writing the reply to the person |
+| Running the layout lint and listing warnings | Anything with sound: cuts, splices, pauses |
+| `python tools/transcribe.py` after a new take, then report failing cues | Reading review notes and deciding the fix |
+| Copying a named list of files back to `SKILL/template` | Writing the reply to the person |
 
 Two things never go to the small model, even though they look mechanical: deciding a still is
 fine (it cannot be trusted to notice a 4 px shift), and touching the voice.

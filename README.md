@@ -14,8 +14,6 @@ or CLI, pick Claude Opus 5.5 and set its reasoning effort to High before you sta
 *shown inside* the videos is a different thing: the app on screen runs "Copilot Fusion · High"
 unless you name another model.)
 
-> `examples/local-models/` is a real video's source and shows product and model names from before
-> their announcement. See [Before sharing](#before-sharing).
 
 Built and used on Windows. Commands below work in PowerShell.
 
@@ -93,8 +91,9 @@ cp .env.example .env
 npm run dev
 ```
 
-Open http://localhost:3000 and use **Sign in locally** as `burkeholland`. That login is an admin
-(`PROMO_ADMIN_LOGINS` in `.env`), so it can create projects.
+Open http://localhost:3000, type `burkeholland` in the login field and choose **Sign in locally**.
+Admins can create projects, and the admins are the logins in `PROMO_ADMIN_LOGINS` in `.env`. Put
+your own GitHub login there to use it instead.
 
 - **Database.** With `DATABASE_URL` blank it uses PGlite, an embedded PostgreSQL saved in
   `.data/pglite`. Migrations run on start. For a real PostgreSQL, set `DATABASE_URL`.
@@ -113,6 +112,8 @@ Checks: `npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` (
 `npm run mcp:smoke` checks a running Studio and needs `PROMO_STUDIO_TOKEN` set to a key.
 
 `docker compose up --build` runs the production image with PostgreSQL on http://localhost:8080.
+It has no local sign-in, so it needs a GitHub OAuth app (callback
+`http://localhost:8080/api/auth/callback/github`) in `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`.
 [deploy/README.md](deploy/README.md) covers hosting on Azure Container Apps.
 
 ## 3. Publish a video to Studio
@@ -128,11 +129,15 @@ GitHub holds every source file, recordings included (Git LFS for files over 95 M
 stores only the rendered MP4, which you render locally first. The first run opens Studio in the
 browser to sign in, and saves the key in `~/.promo-studio/config.json`.
 
-It publishes to https://studio.postrboard.com. To use a local Studio, set the URL first:
+It publishes to https://studio.postrboard.com. To use a local Studio instead:
 
 ```
-$env:PROMO_STUDIO_URL = "http://localhost:3000"; node publish.mjs
+node publish.mjs --studio http://localhost:3000
 ```
+
+After you sign in to a local Studio, plain `node publish.mjs` keeps going there. Add
+`--studio https://studio.postrboard.com` to publish to the live one. A local Studio shows your published folder only with `GITHUB_TOKEN` set and
+`GITHUB_MOCK` off.
 
 ## What's in here
 
@@ -154,9 +159,8 @@ deploy/                   hosting notes
 - Rendering uses the installed Edge and has only been run on Windows. On another system, point
   `findEdge()` in `template/lib/edge.mjs` at a Chromium browser.
 
-## Before sharing
+## Assets and license
 
-- `examples/local-models/` names products and models as they were in an unreleased video.
 - `template/film/assets/wallpaper.jpg` and `template/assets/sounds/notify.wav` are a Windows
   wallpaper and notification sound, and `app-icon.png` and the provider logos belong to their
   owners. Replace them or confirm they can be shared.

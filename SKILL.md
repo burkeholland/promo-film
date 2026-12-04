@@ -75,7 +75,7 @@ Claude Opus 5.5 and set its reasoning effort to High. If you are running on anot
 in your first reply and ask the person to switch. The work is long (hundreds of steps), it reads
 screenshots, stills and spectrograms, and small misjudgments (a cue 0.2 s off, a cut inside a
 word) are what a person notices. Jobs that only run a command and report what it printed
-(delivering, drafting, staleness checks, finding a phrase, copying files back) write nothing, so
+(delivering, drafting, staleness checks, finding a phrase, copying files back) generate nothing, so
 they can go to a small, fast helper such as Claude Haiku 5.5 when the harness has one:
 [references/models.md](references/models.md) says which jobs and how to hand one over.
 

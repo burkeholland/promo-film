@@ -1,5 +1,5 @@
-// Reads .env from the folder the server starts in, before any other module looks at process.env.
-// Values already set in the shell win, so tests and the container are unaffected.
-import { existsSync } from "node:fs";
+// Loads .env files in Next's own order (.env.development.local, .env.local, .env.development,
+// .env) before any other module reads process.env. Values already set in the shell win.
+import { loadEnvConfig } from "@next/env";
 
-if (existsSync(".env")) process.loadEnvFile(".env");
+loadEnvConfig(process.cwd(), process.env.NODE_ENV !== "production", { info: () => {}, error: console.error });
