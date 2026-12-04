@@ -3569,6 +3569,46 @@ kbd {
   color: var(--accent);
 }
 
+.check-sound {
+  display: inline-flex;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px 0 12px;
+  border: 1.5px solid var(--line-2);
+  border-radius: 18px;
+  color: var(--ink-2);
+}
+
+.check-sound svg {
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+}
+
+.check-sound button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.check-sound button:hover {
+  color: var(--ink);
+}
+
+.check-sound button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
 .loop-track {
   position: relative;
   height: 8px;

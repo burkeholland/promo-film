@@ -442,6 +442,24 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   await expect(check).toContainText("Before");
   await expect(check.getByRole("button", { name: "Side by side" })).toHaveAttribute("aria-pressed", "true");
   await expect(check.locator(".check-pane.after")).toBeVisible();
+
+  // Only the new version is heard at first; the sound switch picks a side or both.
+  const heard = (pane: "before" | "after") =>
+    check
+      .locator(`.check-pane.${pane} iframe`)
+      .contentFrame()
+      .locator("#recording")
+      .evaluate((element) => !Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted")!.get!.call(element));
+  const sound = check.getByRole("group", { name: "Sound from" });
+  await expect(sound.getByRole("button", { name: "After" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => heard("after"), { timeout: 20_000 }).toBe(true);
+  await expect.poll(() => heard("before"), { timeout: 20_000 }).toBe(false);
+  await sound.getByRole("button", { name: "Before" }).click();
+  await expect.poll(() => heard("before")).toBe(true);
+  await expect.poll(() => heard("after")).toBe(false);
+  await sound.getByRole("button", { name: "Both" }).click();
+  await expect.poll(() => heard("after")).toBe(true);
+  await expect.poll(() => heard("before")).toBe(true);
   await check.getByRole("button", { name: "Swipe" }).click();
   await check.getByLabel("Swipe between before and after").fill("30");
   await expect(check.locator(".check-pane.after")).toHaveAttribute("style", /inset\(0(px)? 0(px)? 0(px)? 30%\)/);
@@ -472,6 +490,7 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   });
   await expect(toast).toContainText("5555555", { timeout: 20_000 });
   await page.getByRole("button", { name: "Check all 1" }).click();
+  await expect(sound.getByRole("button", { name: "Both" })).toHaveAttribute("aria-pressed", "true");
   await check.getByRole("button", { name: /Looks good, resolve/ }).click();
   await expect.poll(async () => (await noteOf("The cursor jumps too early.")).status).toBe("done");
   await expect(page.getByRole("button", { name: /The cursor jumps too early/ })).toBeHidden();

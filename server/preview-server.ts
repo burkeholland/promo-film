@@ -151,7 +151,7 @@ function bridgeScript(channel: string) {
   // Studio owns notes and exports, so the player's own Notes and Export controls are hidden and
   // its N key opens Studio's note box instead.
   // ?bare=1 hides the player's own bars so Studio can draw its controls around the picture.
-  // ?bare=still also hides the caption and keeps the sound off, for thumbnails and fix checks.
+  // ?bare=still also hides the caption and starts silent, for thumbnails and fix checks.
   return `<style>#notesBtn,#exportBtn,#exportMenu,#drawer{display:none!important}
 html.bare .top,html.bare .dock,html.bare .caption,html.bare .caption-editor,html.bare .flash{display:none!important}
 html.bare .app{grid-template-rows:minmax(0,1fr)!important}
@@ -167,15 +167,42 @@ html.still,html.still body,html.still .room,html.still .main{background:transpar
   const send = (type, detail = {}) => parent.postMessage({ source: "promo-film-preview", channel, type, ...detail }, parentOrigin);
   const bare = new URLSearchParams(location.search).get("bare");
   if (bare) document.documentElement.classList.add("bare");
+  // Still panes stay silent until Studio turns their sound on with studio:sound. Each media
+  // element's muted flag keeps what the player asks for, but the real flag also stays on while
+  // the pane is silent, so the player's own per-frame muting can't bring the sound back.
+  let silent = bare === "still";
+  const media = new Set();
+  const realMuted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+  const own = (el) => {
+    if (!el || media.has(el)) return;
+    let wanted = realMuted.get.call(el);
+    media.add(el);
+    Object.defineProperty(el, "muted", {
+      configurable: true,
+      get: () => wanted,
+      set: (value) => {
+        wanted = Boolean(value);
+        realMuted.set.call(el, wanted || silent);
+      },
+    });
+    realMuted.set.call(el, wanted || silent);
+  };
   if (bare === "still") {
     document.documentElement.classList.add("still");
-    setInterval(() => {
-      const video = document.getElementById("recording");
-      if (video && !video.muted) video.muted = true;
-    }, 100);
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (...args) {
+      own(this);
+      return play.apply(this, args);
+    };
+    own(document.getElementById("recording"));
   }
+  const setSound = (on) => {
+    silent = !on;
+    for (const el of media) realMuted.set.call(el, el.muted || silent);
+  };
   addEventListener("message", (event) => {
     if (event.source !== parent || event.origin !== parentOrigin || event.data?.channel !== channel) return;
+    if (event.data.type === "studio:sound" && bare === "still") setSound(Boolean(event.data.on));
     if (!window.__preview) return;
     if (event.data.type === "studio:seek") window.__preview.seek(event.data.time);
     if (event.data.type === "studio:pause") window.__preview.play(false);
