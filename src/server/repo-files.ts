@@ -4,7 +4,9 @@ import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { env } from "@/server/env";
 import {
-  githubTokenFor,
+  forgetGitHubToken,
+  githubCredentialFor,
+  githubReauthError,
   isInside,
   mimeFor,
   mockEnabled,
@@ -142,14 +144,14 @@ async function fetchGitBytes(
     return null;
   }
   if (!project.repoOwner || !project.repoName) throw new HttpError(404, "Repository not linked");
-  const token = await githubTokenFor(project.ownerId);
+  const credential = await githubCredentialFor(project.ownerId, "owner");
   const url = `${env().GITHUB_API_URL}/repos/${encodeURIComponent(project.repoOwner)}/${encodeURIComponent(project.repoName)}/contents/${encodePath(fullPath)}?ref=${encodeURIComponent(sha)}`;
   let response: Response;
   try {
     response = await fetch(url, {
       headers: {
         Accept: "application/vnd.github.raw",
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${credential.token}`,
         "User-Agent": "promo-film-studio",
         "X-GitHub-Api-Version": "2022-11-28",
       },
@@ -162,7 +164,12 @@ async function fetchGitBytes(
     await response.body?.cancel();
     return null;
   }
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401) {
+    await response.body?.cancel();
+    await forgetGitHubToken(project.ownerId, credential);
+    throw githubReauthError("owner");
+  }
+  if (response.status === 403) {
     await response.body?.cancel();
     throw new HttpError(404, "File not found");
   }
@@ -203,7 +210,7 @@ async function lfsDownload(project: PreviewProject, oid: string, size: number) {
   const key = `${project.repoOwner}/${project.repoName}/${oid}`.toLowerCase();
   const cached = lfsLinks.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached;
-  const token = await githubTokenFor(project.ownerId);
+  const credential = await githubCredentialFor(project.ownerId, "owner");
   let response: Response;
   try {
     response = await fetch(
@@ -213,7 +220,7 @@ async function lfsDownload(project: PreviewProject, oid: string, size: number) {
         headers: {
           Accept: "application/vnd.git-lfs+json",
           "Content-Type": "application/vnd.git-lfs+json",
-          Authorization: `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+          Authorization: `Basic ${Buffer.from(`x-access-token:${credential.token}`).toString("base64")}`,
           "User-Agent": "promo-film-studio",
         },
         body: JSON.stringify({
@@ -227,7 +234,12 @@ async function lfsDownload(project: PreviewProject, oid: string, size: number) {
   } catch {
     throw new HttpError(502, "Git LFS is unavailable");
   }
-  if (response.status === 401 || response.status === 403 || response.status === 404) {
+  if (response.status === 401) {
+    await response.body?.cancel();
+    await forgetGitHubToken(project.ownerId, credential);
+    throw githubReauthError("owner");
+  }
+  if (response.status === 403 || response.status === 404) {
     await response.body?.cancel();
     throw new HttpError(404, "File not found");
   }

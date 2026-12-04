@@ -708,17 +708,27 @@ function advance(now) {
     const drift = video.currentTime - at;
     if (video.currentTime !== E.ctValue) { E.ctValue = video.currentTime; E.ctChangedAt = now; }
     const frozen = !video.paused && now - E.ctChangedAt > 500;
-    if (audioReady() && !frozen && Math.abs(drift) <= .25) {
+    // The sound only drives this part while it is inside the part's stretch of the recording. A
+    // trimmed pause shorter than the drift allowance would otherwise map the sound back into the
+    // part before and bounce the playhead across the cut.
+    const inPart = video.currentTime >= segment.from - 1 / 120;
+    if (audioReady() && !frozen && inPart && Math.abs(drift) <= .25) {
       E.waitSince = 0;
       const heard = segment.start + segment.lead + (video.currentTime - segment.from);
       next = heard >= before - 1 / FPS ? Math.max(before, heard) : heard;
+      // Crossing into a part that starts elsewhere in the recording moves the sound there now.
+      const ahead = segmentAt(next);
+      if (ahead !== segment) {
+        const target = recAt(next);
+        if (target != null && Math.abs(video.currentTime - target) > 1 / 120) startAudio(target);
+      }
     } else {
       if (!E.waitSince) E.waitSince = now;
       if (now - E.waitSince > 1000) {
         next = before + dt * S.rate;
         if (!E.warned) { E.warned = true; toast('The sound is not keeping up, so the picture is playing on without it.', 'error', 5000); }
         if (now - E.placedAt > 1000) startAudio(at);
-      } else if (!video.seeking && (Math.abs(drift) > .25 || frozen || video.paused || video.ended) && now - E.placedAt > 400) {
+      } else if (!video.seeking && (Math.abs(drift) > .25 || !inPart || frozen || video.paused || video.ended) && now - E.placedAt > 400) {
         startAudio(at);
       }
     }
