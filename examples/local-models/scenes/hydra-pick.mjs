@@ -6,7 +6,7 @@
 // The chip takes its name and a prompt is typed as the sentence finishes.
 import { clamp } from '../motion.mjs';
 import { clock } from '../timeline.mjs';
-import { COPILOT, FG, HYDRA, MODELS, MUTED, WIN, imagesDecoded, inside, loadAssets, mix, r3, rect } from '../kit.mjs';
+import { COPILOT, FG, HYDRA, MODELS, MUTED, WIN, imagesDecoded, inside, loadAssets, mix, r3, rect, setModelChip } from '../kit.mjs';
 import {
   MODEL_ROW, buildCard, buildCursor, buildHome, buildList, buildMenu, buildStage, buildWindow, film, layoutPicker,
   listRowAt, menuRowAt, placeListHl, placeMenuHl, pointAt, popInOut, showText,
@@ -160,7 +160,7 @@ export default async function hydraPick() {
     const p = path.pointer(t);
 
     const text = t >= sim.close ? chipAfter : chipBefore;
-    if (home.chip.textContent !== text) home.chip.textContent = text;
+    if (home.chip.textContent !== text) setModelChip(home.chip, text);
     const hot = sample(sim.chipHot, t);
     const pressed = path.down(t) && t < pick;
     home.chip.style.background = pressed ? '#e8ebee' : `rgba(242, 243, 244, ${hot})`;

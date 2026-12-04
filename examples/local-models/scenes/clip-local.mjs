@@ -4,7 +4,7 @@
 // MAI Code 1.1 Flash on the device, works through it and replies. Timed for
 // the eye, not a voiceover.
 import { bezier, clamp } from '../motion.mjs';
-import { AION, DEFAULT_CHIP, DH, DW, WIN, imagesDecoded, inside, loadAssets, r3, rect } from '../kit.mjs';
+import { AION, DEFAULT_CHIP, DH, DW, WIN, imagesDecoded, inside, loadAssets, r3, rect, setModelChip } from '../kit.mjs';
 import {
   MENU, autoRowAt, autoState, buildCard, buildCursor, buildHome, buildList, buildMenu, buildStage, buildWindow, film,
   layoutPicker, menuRowAt, placeMenuHl, pointAt, popInOut, setAuto, showText,
@@ -162,7 +162,7 @@ export default async function clipLocal() {
     // The picker.
     const state = auto(t);
     const text = state.on ? 'Auto · Efficiency' : DEFAULT_CHIP;
-    if (home.chip.textContent !== text) home.chip.textContent = text;
+    if (home.chip.textContent !== text) setModelChip(home.chip, text);
     const overChip = inside([p[0] - WIN.x, p[1] - WIN.y], L.chip);
     const pressed = path.down(t) && Math.abs(path.lastClick(t) - CUE.chip) < 1e-6;
     home.chip.style.background = pressed ? '#e8ebee' : overChip || menuOpen(t) ? '#f2f3f4' : '';
