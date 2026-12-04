@@ -233,7 +233,27 @@ html.still,html.still body,html.still .room,html.still .main{background:transpar
     window.__preview?.play(false);
     send("note", { state: window.__preview?.state() });
   }, true);
-  addEventListener("load", () => setTimeout(() => { report(); send("ready"); }, 0));
+  // A mute saved by the main player must not silence a check pane; Studio picks the pane's
+  // sound instead. Unmute the player here without changing the saved setting.
+  const unmuteStill = () => {
+    if (bare !== "still" || !window.__preview?.state().muted || !window.__preview.mute) return;
+    let saved = null;
+    try { saved = localStorage.getItem("preview.muted"); } catch {}
+    window.__preview.mute(false);
+    try { if (saved === null) localStorage.removeItem("preview.muted"); else localStorage.setItem("preview.muted", saved); } catch {}
+  };
+  // The player boots after load, and play does nothing until the edit is in, so "ready" waits for it.
+  const loaded = () => window.__preview && !window.__preview.state().loading;
+  addEventListener("load", () => {
+    const since = Date.now();
+    const wait = () => {
+      if (!loaded() && Date.now() - since < 20000) return void setTimeout(wait, 50);
+      unmuteStill();
+      report();
+      send("ready");
+    };
+    setTimeout(wait, 0);
+  });
 })();
 </script>`;
 }

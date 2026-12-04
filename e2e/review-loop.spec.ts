@@ -437,6 +437,8 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   const toast = page.locator(".fix-toast");
   await expect(toast).toContainText("2222222", { timeout: 20_000 });
   await expect(toast.getByRole("button", { name: "Load new version" })).toBeVisible();
+  // A mute saved by the main player doesn't silence the check.
+  await film.locator("body").evaluate(() => localStorage.setItem("preview.muted", "true"));
   await page.getByRole("button", { name: "Check all 1" }).click();
   const check = page.getByRole("region", { name: "Check the fix" });
   await expect(check).toContainText("Before");
@@ -454,6 +456,22 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   await expect(sound.getByRole("button", { name: "After" })).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => heard("after"), { timeout: 20_000 }).toBe(true);
   await expect.poll(() => heard("before"), { timeout: 20_000 }).toBe(false);
+  const afterPlayer = check.locator(".check-pane.after iframe").contentFrame().locator("body");
+  await expect
+    .poll(() => afterPlayer.evaluate(() => (window as unknown as { __preview?: { state(): { muted: boolean } } }).__preview?.state().muted))
+    .toBe(false);
+  expect(await afterPlayer.evaluate(() => localStorage.getItem("preview.muted"))).toBe("true");
+  // Both panes really play on open, with sound from After only.
+  const running = (pane: "before" | "after") =>
+    check
+      .locator(`.check-pane.${pane} iframe`)
+      .contentFrame()
+      .locator("#recording")
+      .evaluate((element) => !(element as HTMLVideoElement).paused && (element as HTMLVideoElement).currentTime > 0);
+  await expect.poll(() => running("after"), { timeout: 20_000 }).toBe(true);
+  await expect.poll(() => running("before"), { timeout: 20_000 }).toBe(true);
+  expect(await heard("after")).toBe(true);
+  expect(await heard("before")).toBe(false);
   await sound.getByRole("button", { name: "Before" }).click();
   await expect.poll(() => heard("before")).toBe(true);
   await expect.poll(() => heard("after")).toBe(false);
