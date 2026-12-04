@@ -4,7 +4,6 @@ import { closeDb, getDb, schema } from "@/server/db";
 import { normalizePreviewPath } from "@/server/github";
 import { createProject } from "@/server/projects";
 import { createPreviewCapability } from "@/server/preview-token";
-import { uploadProjectAsset } from "@/server/assets";
 import { createPreviewServer, decodePreviewPath } from "../../server/preview-server";
 import type { Actor } from "@/server/http";
 
@@ -112,29 +111,22 @@ describe("isolated preview security", () => {
     expect(revalidated.status).toBe(304);
   });
 
-  it("serves an uploaded recording the commit does not contain, by range and byte-exact", async () => {
-    const recording = new Uint8Array(3 * 1024 * 1024 + 17);
-    for (let i = 0; i < recording.length; i += 1) recording[i] = (i * 131 + 7) & 0xff;
-    await uploadProjectAsset(
+  it("serves media only from Git, ignoring old uploaded asset rows", async () => {
+    const db = await getDb();
+    await db.insert(schema.projectAssets).values({
+      id: "asset_leftover",
       projectId,
-      actor,
-      "assets/video/ignored-take.mp4",
-      new Blob([recording]).stream(),
-    );
-    const url = `${baseUrl}/v/${encodeURIComponent(capability)}/media/ignored-take.mp4`;
-    const head = await fetch(url, { method: "HEAD" });
-    expect(head.status).toBe(200);
-    expect(head.headers.get("content-length")).toBe(String(recording.length));
-    expect(head.headers.get("content-type")).toBe("video/mp4");
-    expect(head.headers.get("cache-control")).toContain("no-store");
-    const start = 1024 * 1024 - 3;
-    const end = 2 * 1024 * 1024 + 4;
-    const part = await fetch(url, { headers: { Range: `bytes=${start}-${end}` } });
-    expect(part.status).toBe(206);
-    expect(new Uint8Array(await part.arrayBuffer())).toEqual(recording.subarray(start, end + 1));
-    const tail = await fetch(url, { headers: { Range: "bytes=-5" } });
-    expect(new Uint8Array(await tail.arrayBuffer())).toEqual(recording.subarray(-5));
+      path: "assets/video/ignored-take.mp4",
+      mime: "video/mp4",
+      size: 4,
+      sha256: "0".repeat(64),
+      storageKey: "assets/leftover",
+      uploadedBy: actor.id,
+    });
+    const response = await fetch(`${baseUrl}/v/${encodeURIComponent(capability)}/media/ignored-take.mp4`);
+    expect(response.status).toBe(404);
   });
+
 });
 
 describe("preview path decoding", () => {

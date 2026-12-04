@@ -35,6 +35,8 @@ const developmentEnv = z.object({
   GITHUB_API_URL: originSchema.default("https://api.github.com"),
   GITHUB_WEB_URL: originSchema.default("https://github.com"),
   PROMO_REPO_CACHE_MB: z.coerce.number().int().min(0).max(4096).default(256),
+  PROMO_REPO_DISK_CACHE_MB: z.coerce.number().int().min(0).max(65_536).default(512),
+  PROMO_REPO_DISK_CACHE_DIR: z.string().optional(),
   PROMO_REVISION_POLL_SECONDS: z.coerce.number().int().min(0).max(86_400).default(60),
 });
 
@@ -64,6 +66,8 @@ export function env(): AppEnv {
     GITHUB_API_URL: process.env.GITHUB_API_URL,
     GITHUB_WEB_URL: process.env.GITHUB_WEB_URL,
     PROMO_REPO_CACHE_MB: process.env.PROMO_REPO_CACHE_MB,
+    PROMO_REPO_DISK_CACHE_MB: process.env.PROMO_REPO_DISK_CACHE_MB,
+    PROMO_REPO_DISK_CACHE_DIR: process.env.PROMO_REPO_DISK_CACHE_DIR,
     PROMO_REVISION_POLL_SECONDS: process.env.PROMO_REVISION_POLL_SECONDS,
   });
   if (cached && cacheKey === key) return cached;

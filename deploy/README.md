@@ -70,15 +70,16 @@ commands.
   turns it off) for live projects that someone has open, and records a revision only when the
   branch's commit changed.
 - **Files from the repository** are fetched as raw bytes for the pinned commit, so images, fonts
-  and audio arrive intact. Files stored in Git LFS are resolved through the LFS batch API and
-  streamed with byte ranges, with no size limit. Commit files are cached in memory up to
-  `PROMO_REPO_CACHE_MB` (default 256) and served to the browser as immutable.
-- **Recordings that are not in Git** (ignored by `.gitignore`, or too large for the repo) are
-  uploaded once per project and served from the same storage as milestone MP4s:
-  `PUT /api/projects/<id>/assets?path=assets/video/<file>` with an agent key that has `comment`
-  scope, body = the file (up to 250 MB). An uploaded asset overrides the repo copy at that path
-  and is served with `Cache-Control: no-store` so a re-upload shows at once. Paths are limited to
-  `assets/video/` and `assets/sounds/`.
+  and audio arrive intact. GitHub holds every source file, recordings included; files over
+  95 MB are committed through Git LFS, resolved through the LFS batch API and streamed with byte
+  ranges. Small commit files are cached in memory up to `PROMO_REPO_CACHE_MB` (default 256);
+  files of 8 MB or more are kept on local disk up to `PROMO_REPO_DISK_CACHE_MB` (default 512)
+  and read by range from there. All are served to the browser as immutable. The disk cache lives
+  in the temp folder (or `PROMO_REPO_DISK_CACHE_DIR`), which counts against the replica's
+  ephemeral storage (1 GiB at 0.25 vCPU, 2 GiB at 0.5, 4 GiB at 1), and the studio's server and
+  preview processes may each keep one, so keep it well inside that.
+- **The only files the studio stores** are milestone MP4s. The old recording upload route
+  (`/api/projects/<id>/assets`) answers 410 and tells the caller to update `publish.mjs`.
 - **Storage.** `PROMO_VIDEO_STORAGE=azure` (the default when `PROMO_VIDEO_CONTAINER_URL` is set)
   uses Blob Storage with the managed identity; `disk` keeps files under `PROMO_VIDEO_DIR` and is
   for local checks only, since a Container App's disk is not durable.

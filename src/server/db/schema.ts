@@ -324,8 +324,8 @@ export const events = pgTable(
   ],
 );
 
-// Media that is not in Git (ignored recordings, for example), served to the preview when the
-// revision does not contain the requested path.
+// No longer used: GitHub holds every source file, and the preview reads media from Git or Git
+// LFS only. Kept so existing databases need no destructive migration; drop it in a later one.
 export const projectAssets = pgTable(
   "project_asset",
   {

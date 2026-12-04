@@ -1,7 +1,7 @@
 // Puts this video in Promo Studio, in one command, so the team can review it:
 //
-//   node publish.mjs                  push the video folder, make or reuse its studio project,
-//                                     upload the recording, print the studio link
+//   node publish.mjs                  push the video folder, recording included, make or reuse
+//                                     its studio project, print the studio link
 //   node publish.mjs --milestone      also upload build/<NAME>.mp4 as a milestone version
 //   node publish.mjs --repo me/films --branch main --path launch
 //                                     another repo, branch or folder (default: one private repo
@@ -12,21 +12,23 @@
 //
 // It is safe to run again: each step checks first and does nothing when nothing changed.
 //
-// What goes to Git is what Git would keep: the project's .gitignore decides, so build/ and
-// assets/video/ stay out. The recording and other media under assets/video/ or assets/sounds/
-// that Git skips (ignored, or too big for GitHub) go to the studio as project assets instead.
+// GitHub holds every source file: code, recordings, screenshots and sounds. What goes to Git
+// is what the project's .gitignore keeps (so build/ stays out), plus everything under
+// assets/video/ and assets/sounds/ even if an older .gitignore skips them. Files over 95 MB,
+// which GitHub refuses, go through Git LFS. The studio stores only the rendered MP4.
 //
 // Sign-in: the first run opens the studio in the browser and asks you to Allow. The key comes
 // back sealed to this script and is saved in ~/.promo-studio/config.json, never in the project.
 // PROMO_STUDIO_TOKEN (and PROMO_STUDIO_URL) in the environment win over the file, for CI.
-// Needs git, and the GitHub CLI (gh) signed in to the account that owns the repo.
+// Needs git (and Git LFS for files over 95 MB), and the GitHub CLI (gh) signed in to the
+// account that owns the repo.
 import { spawn, spawnSync } from 'node:child_process';
 import {
   createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes,
 } from 'node:crypto';
 import {
-  closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
-  rmSync, rmdirSync, statSync, writeFileSync,
+  closeSync, copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, openSync, readFileSync, readSync,
+  readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, hostname, tmpdir } from 'node:os';
@@ -41,8 +43,8 @@ const DEFAULT_STUDIO = 'https://studio.postrboard.com';
 const SHARED_REPO = 'promo-videos';
 const HOME = join(homedir(), '.promo-studio');
 const CONFIG = join(HOME, 'config.json');
-const GIT_LIMIT = 95 * 1024 * 1024; // GitHub refuses files over 100 MB
-const ASSET_LIMIT = 250 * 1024 * 1024; // the studio's limit for assets and milestones
+const GIT_LIMIT = 95 * 1024 * 1024; // GitHub refuses files over 100 MB; bigger ones use LFS
+const MILESTONE_LIMIT = 250 * 1024 * 1024; // the studio's limit for milestones
 const ASSET_DIRS = ['assets/video/', 'assets/sounds/'];
 
 const { values: options } = parseArgs({
@@ -67,6 +69,10 @@ if (options.help) {
 const mb = bytes => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const posix = value => value.split(sep).join('/');
 
+// Other videos in a shared repo may keep big files in Git LFS. Leave them as small pointers in
+// the shared clone instead of downloading every one on each clone and checkout.
+process.env.GIT_LFS_SKIP_SMUDGE = '1';
+
 function fail(text) {
   console.error(`\npublish: ${text}`);
   process.exit(1);
@@ -82,7 +88,7 @@ function run(program, args, { cwd = here, env, ok = [0], input } = {}) {
   if (!ok.includes(result.status)) {
     fail(`${program} ${args.join(' ')} failed:\n${(result.stderr || result.stdout).trim()}`);
   }
-  return { out: result.stdout.trim(), status: result.status };
+  return { out: result.stdout.trim(), err: (result.stderr || '').trim(), status: result.status };
 }
 const git = (cwd, args, extra) => run('git', args, { cwd, ...extra });
 const gh = (args, extra) => run('gh', args, extra);
@@ -238,8 +244,80 @@ function sameFile(a, b) {
 
 // ---------- Repo
 
+const cacheDir = (owner, repo) => join(HOME, 'repos', owner, repo);
+
+// Every video publishing to the same repo shares one clone, so only one run may touch it at a
+// time. The lock is a file made with O_EXCL; a lock left by a run that died is taken over.
+const LOCK_WAIT = 10 * 60 * 1000;
+const LOCK_STALE = 30 * 60 * 1000;
+const alive = pid => {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+};
+async function lockCache(owner, repo) {
+  const file = `${cacheDir(owner, repo)}.lock`;
+  mkdirSync(dirname(file), { recursive: true });
+  const started = Date.now();
+  let told = false;
+  for (;;) {
+    try {
+      const fd = openSync(file, 'wx');
+      writeFileSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString(), video: NAME }));
+      closeSync(fd);
+      let held = true;
+      const release = () => { if (held) { held = false; rmSync(file, { force: true }); } };
+      process.once('exit', release);
+      // Node skips 'exit' on Ctrl+C, which is when a lock is most often left behind.
+      for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+        process.once(signal, () => { release(); process.exit(130); });
+      }
+      return release;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    let text = '';
+    let holder = {};
+    try { text = readFileSync(file, 'utf8'); holder = JSON.parse(text); } catch { /* being written, or just removed */ }
+    let age = 0;
+    try { age = Date.now() - statSync(file).mtimeMs; } catch { continue; }
+    // The clone lives in this computer's home folder, so the holder is normally a process here.
+    // A lock file nobody could read for a minute is a broken one.
+    const dead = holder.pid
+      ? (holder.host === hostname() ? !alive(holder.pid) : age > LOCK_STALE)
+      : age > 60 * 1000;
+    if (dead) {
+      // Take it over by renaming, which only one waiting run can do. If what was moved isn't the
+      // lock that was judged dead, another run took over first: put its lock back.
+      const moved = `${file}.${process.pid}.stale`;
+      try { renameSync(file, moved); } catch { continue; }
+      let movedText = null;
+      try { movedText = readFileSync(moved, 'utf8'); } catch { /* gone */ }
+      if (movedText !== null && movedText !== text) {
+        try { linkSync(moved, file); } catch { /* a newer lock is already there */ }
+      }
+      rmSync(moved, { force: true });
+      continue;
+    }
+    if (Date.now() - started > LOCK_WAIT) {
+      fail(`Another publish (${holder.video || 'unknown video'}, pid ${holder.pid || '?'}) has held ${file} for `
+        + `${Math.round(age / 60000)} min. If it's not running, delete that file and run this again.`);
+    }
+    if (!told) {
+      console.log(`Waiting for another publish to ${owner}/${repo}${holder.video ? ` (${holder.video})` : ''} to finish...`);
+      told = true;
+    }
+    await new Promise(done => setTimeout(done, 500 + Math.random() * 500));
+  }
+}
+
+// After a push, GitHub's branch must hold our commit. Fails loudly when it doesn't.
+function confirmPushed(cache, branch, commit) {
+  git(cache, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+  const landed = git(cache, ['merge-base', '--is-ancestor', commit, `origin/${branch}`], { ok: [0, 1] });
+  if (landed.status !== 0) fail(`The push to ${branch} reported success, but GitHub's ${branch} doesn't have commit ${commit.slice(0, 7)}. Nothing was published; run it again.`);
+}
+
 function prepareCache(owner, repo, branch) {
-  const cache = join(HOME, 'repos', owner, repo);
+  const cache = cacheDir(owner, repo);
   if (!existsSync(join(cache, '.git'))) {
     mkdirSync(dirname(cache), { recursive: true });
     gh(['repo', 'clone', `${owner}/${repo}`, cache, '--', '--quiet']);
@@ -261,17 +339,37 @@ function prepareCache(owner, repo, branch) {
 function ensureRepo(owner, repo) {
   const found = gh(['repo', 'view', `${owner}/${repo}`, '--json', 'name'], { ok: [0, 1] });
   if (found.status === 0) return false;
-  gh(['repo', 'create', `${owner}/${repo}`, '--private', '--add-readme', '--description', 'Promo videos, reviewed in Promo Studio']);
-  return true;
+  const made = gh(['repo', 'create', `${owner}/${repo}`, '--private', '--add-readme', '--description', 'Promo videos, reviewed in Promo Studio'], { ok: [0, 1] });
+  // Another publish may have made it a moment ago.
+  if (made.status !== 0 && !/already exists/i.test(made.err)) fail(`gh repo create ${owner}/${repo} failed:\n${made.err || made.out}`);
+  return made.status === 0;
 }
 
-// Mirrors the kept files into the cache's folder, commits and pushes. Returns the number of
+// Files over GIT_LIMIT go to Git LFS. The folder's .gitattributes is the project's own, if it
+// has one, plus a line per big file; patterns with a slash are relative to that folder.
+const LFS_MARK = '# Added by publish.mjs: files over 95 MB, kept in Git LFS';
+function lfsPattern(file) {
+  return `/${file.replace(/[\\*?[\]!#]/g, ch => `\\${ch}`).replace(/\s/g, '[[:space:]]')}`;
+}
+function attributesFor(big) {
+  const own = existsSync(join(here, '.gitattributes')) ? readFileSync(join(here, '.gitattributes'), 'utf8') : null;
+  if (!big.length) return own;
+  const lines = big.map(file => `${lfsPattern(file)} filter=lfs diff=lfs merge=lfs -text`);
+  return `${own ? `${own.trimEnd()}\n\n` : ''}${LFS_MARK}\n${lines.join('\n')}\n`;
+}
+
+// Mirrors the wanted files into the cache's folder, commits and pushes. Returns the number of
 // files that changed, 0 when the folder on GitHub already matches.
-function pushFolder({ owner, repo, branch, folder, files }) {
+function pushFolder({ owner, repo, branch, folder, files, big }) {
+  const attributes = attributesFor(big);
   for (let attempt = 1; ; attempt++) {
     const cache = prepareCache(owner, repo, branch);
+    // Sets up LFS in this clone (its filters and the hook that uploads big files on push),
+    // still without downloading other videos' files.
+    if (big.length) git(cache, ['lfs', 'install', '--local', '--skip-smudge']);
     const target = folder ? join(cache, ...folder.split('/')) : cache;
     const wanted = new Set(files);
+    if (attributes !== null) wanted.add('.gitattributes');
     const extra = walk(target).filter(file => !wanted.has(file));
     // Mirroring deletes what this video no longer has. Only do that where this video already
     // lives (its film/edit.mjs names the same NAME), unless --force says the rest can go.
@@ -285,20 +383,39 @@ function pushFolder({ owner, repo, branch, folder, files }) {
     }
     for (const file of extra) rmSync(join(target, ...file.split('/')));
     for (const file of files) {
+      if (file === '.gitattributes') continue;
       const from = join(here, ...file.split('/'));
       const to = join(target, ...file.split('/'));
       if (sameFile(from, to)) continue;
       mkdirSync(dirname(to), { recursive: true });
       copyFileSync(from, to);
     }
+    if (attributes !== null) {
+      const to = join(target, '.gitattributes');
+      if (!existsSync(to) || readFileSync(to, 'utf8') !== attributes) {
+        mkdirSync(target, { recursive: true });
+        writeFileSync(to, attributes);
+      }
+    }
     removeEmptyDirs(target, cache);
-    git(cache, ['add', '-A', '--', folder || '.']);
+    // The folder now holds exactly the wanted files, so -f only adds media an older
+    // .gitignore (copied along with the video) would skip.
+    git(cache, ['add', '-A', '-f', '--', folder || '.']);
     const staged = git(cache, ['diff', '--cached', '--name-only', '-z']).out.split('\0').filter(Boolean);
     if (!staged.length) return 0;
     git(cache, ['commit', '--quiet', '-m', `Publish ${NAME}`]);
+    const commit = git(cache, ['rev-parse', 'HEAD']).out;
     const pushed = git(cache, ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`], { ok: [0, 1] });
-    if (pushed.status === 0) return staged.length;
-    if (attempt === 2) fail(`Could not push to ${owner}/${repo} ${branch}. Someone else may be pushing; run it again.`);
+    if (pushed.status === 0) {
+      confirmPushed(cache, branch, commit);
+      return staged.length;
+    }
+    // Only a push that lost a race is worth another try; anything else (LFS quota, a file too
+    // big, branch protection) is reported as is.
+    if (!/\[rejected\]|non-fast-forward|fetch first|Updates were rejected|cannot lock ref/i.test(pushed.err)) {
+      fail(`git push to ${owner}/${repo} ${branch} failed:\n${pushed.err || pushed.out}`);
+    }
+    if (attempt === 2) fail(`Someone else pushed to ${owner}/${repo} ${branch} twice while this ran. Run it again.`);
   }
 }
 
@@ -317,14 +434,20 @@ const me = (await api('GET', '/api/me')).user;
 console.log(`Publishing ${NAME} as @${me.login} to ${owner}/${repo} ${branch}${folder ? `, folder ${folder}` : ''}`);
 const report = [];
 
-// 1. Git: what the project's .gitignore keeps, minus anything too big for GitHub.
+// 1. Git: what the project's .gitignore keeps, plus all media under assets/video and
+// assets/sounds. Files too big for GitHub go through Git LFS.
 if (ensureRepo(owner, repo)) report.push(`Made the private repo ${owner}/${repo}`);
+const unlock = await lockCache(owner, repo);
 const { kept, ignored } = listFiles(join(prepareCache(owner, repo, branch), '.git'));
-const tooBig = kept.filter(file => statSync(join(here, file)).size > GIT_LIMIT);
-const misplaced = tooBig.filter(file => !ASSET_DIRS.some(dir => file.startsWith(dir)));
-if (misplaced.length) fail(`Too big for GitHub; add to .gitignore or move under assets/video/:\n  ${misplaced.join('\n  ')}`);
-const changed = pushFolder({ owner, repo, branch, folder, files: kept.filter(file => !tooBig.includes(file)) });
+const files = [...new Set([...kept, ...ignored])].sort();
+const big = files.filter(file => statSync(join(here, file)).size > GIT_LIMIT);
+if (big.length && spawnSync('git', ['lfs', 'version'], { windowsHide: true }).status !== 0) {
+  fail(`These are over 95 MB, so they need Git LFS. Install it from https://git-lfs.com, then run this again:\n  ${big.join('\n  ')}`);
+}
+const changed = pushFolder({ owner, repo, branch, folder, files, big });
+unlock();
 if (changed) report.push(`Pushed ${changed} changed file${changed === 1 ? '' : 's'}`);
+if (changed && big.length) report.push(`Kept in Git LFS: ${big.map(file => `${file} (${mb(statSync(join(here, file)).size)})`).join(', ')}`);
 
 // 2. The studio project for this repo, branch and folder.
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
@@ -341,28 +464,12 @@ if (!project) {
   if (refreshed.changed) report.push('Added a new version');
 }
 
-// 3. Media Git skips: the recording and anything too big, as project assets.
-const uploads = [...new Set([...ignored, ...tooBig])].filter(file => ASSET_DIRS.some(dir => file.startsWith(dir)));
-const { assets } = await api('GET', `/api/projects/${project.id}/assets`);
-for (const file of uploads.sort()) {
-  const full = join(here, file);
-  const size = statSync(full).size;
-  if (!size) continue;
-  if (size > ASSET_LIMIT) fail(`${file} is ${mb(size)}; the studio takes assets up to ${mb(ASSET_LIMIT)}`);
-  const hash = await sha256(full);
-  if (assets.some(asset => asset.path === file && asset.sha256 === hash)) continue;
-  await api('PUT', `/api/projects/${project.id}/assets?path=${encodeURIComponent(file)}`, {
-    body: readFileSync(full), headers: { 'content-type': 'application/octet-stream' },
-  });
-  report.push(`Uploaded ${file} (${mb(size)})`);
-}
-
-// 4. Optional: the finished cut as a milestone version.
+// 3. Optional: the finished cut as a milestone version, the one file the studio stores.
 if (options.milestone) {
   const file = join(here, 'build', `${NAME}.mp4`);
   if (!existsSync(file)) fail(`build/${NAME}.mp4 is missing. Run node deliver.mjs first.`);
   const size = statSync(file).size;
-  if (size > ASSET_LIMIT) fail(`build/${NAME}.mp4 is ${mb(size)}; the studio takes milestones up to ${mb(ASSET_LIMIT)}`);
+  if (size > MILESTONE_LIMIT) fail(`build/${NAME}.mp4 is ${mb(size)}; the studio takes milestones up to ${mb(MILESTONE_LIMIT)}`);
   const stateFile = join(here, 'build', '.studio-publish.json');
   const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {};
   const hash = await sha256(file);

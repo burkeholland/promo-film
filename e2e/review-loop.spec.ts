@@ -80,14 +80,6 @@ async function connectMcp(token: string) {
   return client;
 }
 
-/** Pads a playable MP4 with a trailing `free` box, which players skip, to make it large. */
-function padMp4(bytes: Buffer, extra: number) {
-  const box = Buffer.alloc(8 + extra);
-  box.writeUInt32BE(box.length, 0);
-  box.write("free", 4, "ascii");
-  return Buffer.concat([bytes, box]);
-}
-
 async function callMcp(token: string, name: string, args: Record<string, unknown>) {
   const response = await fetch("http://localhost:3100/api/mcp", {
     method: "POST",
@@ -355,39 +347,6 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   await expect
     .poll(() => video.evaluate((element) => (element as HTMLVideoElement).currentTime))
     .toBeGreaterThan(0);
-
-  // A take larger than Next's 10 MB proxy buffer uploads whole and replaces the Git copy.
-  const take = padMp4(readFileSync(path.join(process.cwd(), "testdata/mock-repo/assets/video/recording.mp4")), 12 * 1024 * 1024);
-  const uploaded = await owner.context.request.put(
-    `/api/projects/${projectId}/assets?path=${encodeURIComponent("assets/video/recording.mp4")}`,
-    { data: take, headers: { "content-type": "video/mp4" }, timeout: 60_000 },
-  );
-  expect(uploaded.status(), await uploaded.text()).toBe(201);
-  expect((await uploaded.json()).asset).toMatchObject({ size: take.length, sha256: sha(take) });
-  const takeUrl = `${previewSource.origin}${previewSource.pathname.replace(/\/[^/]*$/, "")}/media/recording.mp4`;
-  const whole = await owner.context.request.get(takeUrl, { timeout: 60_000 });
-  expect(whole.status()).toBe(200);
-  expect(sha(await whole.body())).toBe(sha(take));
-  const tail = await owner.context.request.get(takeUrl, { headers: { Range: `bytes=${take.length - 4096}-` } });
-  expect(tail.status()).toBe(206);
-  expect(sha(await tail.body())).toBe(sha(take.subarray(take.length - 4096)));
-  await owner.page.reload();
-  const replayed = owner.page.locator('iframe[title="MCP launch film live preview"]').contentFrame();
-  await expect
-    .poll(() => replayed.locator("#recording").evaluate((element) => (element as HTMLVideoElement).readyState), {
-      timeout: 20_000,
-    })
-    .toBeGreaterThanOrEqual(1);
-  await replayed.locator("#recording").evaluate((element) => {
-    (element as HTMLVideoElement).muted = true;
-    (window as unknown as { __preview: { seek(t: number): void; play(on: boolean): void } }).__preview.seek(4);
-    (window as unknown as { __preview: { play(on: boolean): void } }).__preview.play(true);
-  });
-  await expect
-    .poll(() => replayed.locator("#recording").evaluate((element) => (element as HTMLVideoElement).currentTime), {
-      timeout: 20_000,
-    })
-    .toBeGreaterThan(4.2);
 
   await agent.close();
   await owner.context.close();
