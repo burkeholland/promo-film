@@ -7,6 +7,7 @@
 | `Microsoft Edge is required` | The renderer drives the installed Edge. On another system, point `findEdge()` in `lib/edge.mjs` at a Chromium browser. |
 | `No GPU (...); using the CPU` from transcribe | Normal. It takes about as long as the recording, once per take: the result is cached in `transcript/`. `--model small.en` is quicker and rougher. |
 | `ModuleNotFoundError: faster_whisper` | `pip install faster-whisper numpy` |
+| `ResolutionImpossible` installing faster-whisper | You're on an Arm Python (Windows on Arm). Install an x64 Python 3 and use it for the tools. |
 | A name is spelled wrong in the transcript | Add it to `transcript/vocabulary.txt` (helps Whisper hear it) or `transcript/fixes.txt` (`heard => said`), then run transcribe again. Cues match the fixed spelling. |
 
 ## Rendering

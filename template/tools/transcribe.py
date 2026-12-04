@@ -48,7 +48,7 @@ def listen(audio, model_name, prompt):
 
     def run(device, compute_type):
         model = WhisperModel(model_name, device=device, compute_type=compute_type)
-        segments, info = model.transcribe(str(audio), language='en', beam_size=5, word_timestamps=True,
+        segments, info = model.transcribe(samples(audio), language='en', beam_size=5, word_timestamps=True,
                                           initial_prompt=prompt or None, condition_on_previous_text=True)
         return [{'start': s.start, 'end': s.end, 'text': s.text.strip(),
                  'words': [{'word': w.word, 'start': w.start, 'end': w.end} for w in (s.words or [])]} for s in segments], info
@@ -61,12 +61,17 @@ def listen(audio, model_name, prompt):
     return {'model': model_name, 'duration': info.duration, 'segments': segments}
 
 
-def loudness(audio):
-    """RMS in dBFS over 20 ms windows every 5 ms."""
+def samples(audio):
+    """The recording as 16 kHz mono floats, decoded by ffmpeg. Whisper gets these
+    instead of a path, because its own decoder breaks with some PyAV versions."""
     data = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(audio), '-ac', '1', '-ar', str(RATE), '-f', 's16le', '-'],
                           capture_output=True, check=True).stdout
-    samples = np.frombuffer(data, np.int16).astype(np.float32) / 32768
-    frames = np.lib.stride_tricks.sliding_window_view(samples, int(0.02 * RATE))[::int(HOP * RATE)]
+    return np.frombuffer(data, np.int16).astype(np.float32) / 32768
+
+
+def loudness(audio):
+    """RMS in dBFS over 20 ms windows every 5 ms."""
+    frames = np.lib.stride_tricks.sliding_window_view(samples(audio), int(0.02 * RATE))[::int(HOP * RATE)]
     return 20 * np.log10(np.sqrt((frames ** 2).mean(axis=1)) + 1e-9)
 
 
@@ -116,7 +121,7 @@ def listen_again(clip, model_name, prompt):
 
     def run(device, compute_type):
         model = WhisperModel(model_name, device=device, compute_type=compute_type)
-        segments, _ = model.transcribe(str(clip), language='en', beam_size=5, word_timestamps=True,
+        segments, _ = model.transcribe(samples(clip), language='en', beam_size=5, word_timestamps=True,
                                        initial_prompt=prompt or None, condition_on_previous_text=False,
                                        no_speech_threshold=0.99, log_prob_threshold=-3.0, compression_ratio_threshold=10.0)
         return list(segments)

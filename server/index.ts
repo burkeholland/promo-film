@@ -1,6 +1,8 @@
 // Next application routes use request-local Node globals. Custom servers must initialize those
 // globals before importing application modules.
 import "next/dist/server/node-environment.js";
+import "./load-env";
+import nextEnv from "@next/env";
 import next from "next";
 import { createServer } from "node:http";
 import { parse } from "node:url";
@@ -13,7 +15,11 @@ const config = env();
 assertProductionEnvironment(config);
 
 const dev = config.NODE_ENV !== "production";
-if (dev) process.env.__NEXT_DEV_SERVER = "1";
+if (dev) {
+  process.env.__NEXT_DEV_SERVER = "1";
+  // load-env took Next's snapshot of the environment first; keep this flag when Next reloads .env.
+  nextEnv.updateInitialEnv({ __NEXT_DEV_SERVER: "1" });
+}
 const host = process.env.PROMO_STUDIO_HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 3000);
 const previewHost = process.env.PROMO_PREVIEW_HOST ?? "127.0.0.1";

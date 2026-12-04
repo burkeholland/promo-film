@@ -1,7 +1,8 @@
 # Sharing the work with a smaller model
 
 Most of a promo is judgment: what the screen should do under each line, whether a still matches the
-screenshot, whether a cut lands on a word. That stays on the most capable model. But a good part of
+screenshot, whether a cut lands on a word. That, and everything else the skill writes, runs on the
+main model: Claude Opus 5.5 with reasoning set to High. But a good part of
 each round is running a command and reading back what it printed, and a small, fast model does that
 just as well for a fraction of the tokens. This page says which jobs those are, how to find a small
 model in whatever harness you are in, and how to hand a job over so it comes back right.
@@ -31,7 +32,7 @@ Say which model you picked in your first reply, in one line, so the person knows
 
 ## Which jobs go to it
 
-The small model gets a job only when the answer is something a command prints. If the job needs
+The small model gets a job only when the answer is something a command prints, or a copy it is told exactly how to make. It never writes anything new. If the job needs
 eyes on a picture or a feel for timing, it stays with you.
 
 | Small model | Stays with the main model |
@@ -40,9 +41,9 @@ eyes on a picture or a feel for timing, it stays with you.
 | `node render.mjs --all --check` / `--stamp` and other runs that print a verdict | Drawing a screen in the kit against a screenshot |
 | `node tools/said.mjs "words"`: where a phrase is said | Choosing what the screen does under each line |
 | Finding the exact wording of a label in the app's source | Reading sheets and stills and deciding if they are right |
-| Mechanical edits: a rename across files, copying a tool back to `SKILL/template` | Anything with sound: cuts, splices, pauses |
-| Running the layout lint and listing warnings | Reading review notes and deciding the fix |
-| `python tools/transcribe.py` after a new take, then report failing cues | Writing the reply to the person |
+| Running the layout lint and listing warnings | Anything with sound: cuts, splices, pauses |
+| `python tools/transcribe.py` after a new take, then report failing cues | Reading review notes and deciding the fix |
+| Copying a named list of files back to `SKILL/template` | Writing the reply to the person |
 
 Two things never go to the small model, even though they look mechanical: deciding a still is
 fine (it cannot be trusted to notice a 4 px shift), and touching the voice.

@@ -102,7 +102,7 @@ callback `http://localhost:8080/api/auth/callback/github`). The compose credenti
 machine only and must never be copied into an Azure environment. `docker compose down` stops the
 services and keeps the data; `docker compose down --volumes` discards it.
 
-For development with local sign-in, skip Docker: copy `.env.example` to `.env.local`, leave
+For development with local sign-in, skip Docker: copy `.env.example` to `.env`, leave
 `DATABASE_URL` blank to use local PGlite, then run `npm run dev` and open
 `http://localhost:3000`. Database migrations apply automatically on first use, under a
 PostgreSQL advisory lock so several replicas starting at once do not race.
