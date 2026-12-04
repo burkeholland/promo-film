@@ -69,14 +69,15 @@ to send all unsent caption edits and comments to the agent. In a plain browser t
 captions, and a list of everything that was made up, so nothing false ships by accident. The
 preview's **Download** button links directly to the newest video (or draft) in `build/`.
 
-**The model.** Use the most capable model you have, one that can look at pictures, for the main
-loop. The work is long (hundreds of steps), it reads screenshots, stills and spectrograms, and small
-misjudgments (a cue 0.2 s off, a cut inside a word) are what a person notices. It was built in the
-GitHub Copilot app on Anthropic's top Claude models (Claude Opus 5.5 and a newer preview model).
-The jobs that only run a command and report what it printed (delivering, drafting, staleness
-checks, finding a phrase, copying files back) go to a small, fast model when the harness has one,
-such as Claude Haiku 5.5 or GPT-6 Luna: [references/models.md](references/models.md) says which
-jobs, how to find the model and how to hand a job over.
+**The model.** All generation runs on Claude Opus 5.5 with reasoning set to High: the outline,
+the kit, the scenes, the cuts, the sound and every reply. In the GitHub Copilot app or CLI, pick
+Claude Opus 5.5 and set its reasoning effort to High. If you are running on another model, say so
+in your first reply and ask the person to switch. The work is long (hundreds of steps), it reads
+screenshots, stills and spectrograms, and small misjudgments (a cue 0.2 s off, a cut inside a
+word) are what a person notices. Jobs that only run a command and report what it printed
+(delivering, drafting, staleness checks, finding a phrase, copying files back) write nothing, so
+they can go to a small, fast helper such as Claude Haiku 5.5 when the harness has one:
+[references/models.md](references/models.md) says which jobs and how to hand one over.
 
 **Listen yourself.** The agent cannot hear. It checks sound by transcript and waveform and tells
 you which moments to listen to. Do listen to those.

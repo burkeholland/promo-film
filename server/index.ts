@@ -1,6 +1,7 @@
 // Next application routes use request-local Node globals. Custom servers must initialize those
 // globals before importing application modules.
 import "next/dist/server/node-environment.js";
+import "./load-env";
 import next from "next";
 import { createServer } from "node:http";
 import { parse } from "node:url";

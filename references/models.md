@@ -1,7 +1,8 @@
 # Sharing the work with a smaller model
 
 Most of a promo is judgment: what the screen should do under each line, whether a still matches the
-screenshot, whether a cut lands on a word. That stays on the most capable model. But a good part of
+screenshot, whether a cut lands on a word. That, and everything else the skill writes, runs on the
+main model: Claude Opus 5.5 with reasoning set to High. But a good part of
 each round is running a command and reading back what it printed, and a small, fast model does that
 just as well for a fraction of the tokens. This page says which jobs those are, how to find a small
 model in whatever harness you are in, and how to hand a job over so it comes back right.
