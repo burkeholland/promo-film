@@ -31,6 +31,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { GrowingTextarea } from "@/components/growing-textarea";
 import { ago, api, Avatar, message, timecode, useMenu, useToast } from "@/components/ui";
 
 export type NoteStatus = "open" | "assigned" | "in_progress" | "ready" | "done";
@@ -968,7 +969,7 @@ export function Thread({
 
   async function sendReply(event: FormEvent) {
     event.preventDefault();
-    if (!reply.trim()) return;
+    if (busy || !reply.trim()) return;
     if (await call("reply", { body: reply })) setReply("");
   }
 
@@ -1245,13 +1246,19 @@ export function Thread({
               <label className="sr-only" htmlFor={`reply-${note.id}`}>
                 Reply
               </label>
-              <input
+              <GrowingTextarea
                 id={`reply-${note.id}`}
                 className="composer-input"
                 placeholder={`Reply to ${firstName(note.author)}`}
                 value={reply}
                 maxLength={4000}
                 onChange={(event) => setReply(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  if (busy) return;
+                  event.currentTarget.form?.requestSubmit();
+                }}
               />
               <button className="send-btn" type="submit" aria-label="Send reply" disabled={busy || !reply.trim()}>
                 <Send aria-hidden="true" />

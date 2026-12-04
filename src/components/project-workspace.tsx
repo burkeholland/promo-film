@@ -35,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
+import { GrowingTextarea } from "@/components/growing-textarea";
 import {
   INVITE_ROLES,
   PeoplePicker,
@@ -1199,12 +1200,11 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                     · {sceneLabel(state.scene || "camera")}
                   </p>
                   {mode === "note" ? (
-                    <textarea
+                    <GrowingTextarea
                       ref={composerRef}
                       className="composer-input"
                       aria-label="Add a note at this frame"
                       placeholder={`Add a note at ${timecode(state.time)}`}
-                      rows={1}
                       value={noteBody}
                       maxLength={4000}
                       onChange={(event) => {
