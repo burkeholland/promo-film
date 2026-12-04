@@ -28,6 +28,7 @@ import {
   Sparkles,
   Undo2,
   UserRound,
+  Volume2,
   X,
 } from "lucide-react";
 import { ago, api, Avatar, message, timecode, useMenu, useToast } from "@/components/ui";
@@ -1465,6 +1466,17 @@ function SendBack({
 /* Check the fix */
 
 type CompareMode = "side" | "swipe" | "flip";
+type CompareSound = "after" | "before" | "both";
+const SOUND_KEY = "studio.check.sound";
+
+function savedSound(): CompareSound {
+  try {
+    const value = sessionStorage.getItem(SOUND_KEY);
+    return value === "before" || value === "both" ? value : "after";
+  } catch {
+    return "after";
+  }
+}
 
 export function CheckView({
   projectId,
@@ -1489,6 +1501,8 @@ export function CheckView({
   const [swipe, setSwipe] = useState(50);
   const [showAfter, setShowAfter] = useState(true);
   const [playing, setPlaying] = useState(true);
+  const [sound, setSound] = useState<CompareSound>(savedSound);
+  const soundRef = useRef(sound);
   const [clock, setClock] = useState({ time: note.cutTime, total: 0 });
   const beforeUrl = usePreviewLink(projectId, note.revision.id);
   const afterUrl = usePreviewLink(projectId, note.fixRevisionId);
@@ -1527,6 +1541,7 @@ export function CheckView({
       const frame = which === "before" ? before : which === "after" ? after : null;
       if (!which || !frame || event.source !== frame.current?.contentWindow) return;
       if (event.data.type === "ready") {
+        post(which, "studio:sound", { on: soundRef.current === "both" || soundRef.current === which });
         post(which, "studio:seek", { time: start });
         if (playingRef.current) post(which, "studio:play");
       }
@@ -1550,6 +1565,17 @@ export function CheckView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [mode, onClose]);
+
+  const chooseSound = (next: CompareSound) => {
+    soundRef.current = next;
+    setSound(next);
+    try {
+      sessionStorage.setItem(SOUND_KEY, next);
+    } catch {
+      // Storage can be blocked; the choice still holds while this view is open.
+    }
+    for (const which of ["before", "after"] as const) post(which, "studio:sound", { on: next === "both" || next === which });
+  };
 
   const togglePlay = () => {
     const next = !playingRef.current;
@@ -1666,6 +1692,20 @@ export function CheckView({
           <span className="loop-label" style={{ left: pos(end) }}>
             {timecode(end)}
           </span>
+        </div>
+        <div className="check-sound" role="group" aria-label="Sound from">
+          <Volume2 aria-hidden="true" />
+          {(
+            [
+              ["after", "After"],
+              ["before", "Before"],
+              ["both", "Both"],
+            ] as const
+          ).map(([key, text]) => (
+            <button key={key} type="button" aria-pressed={sound === key} onClick={() => chooseSound(key)}>
+              {text}
+            </button>
+          ))}
         </div>
       </div>
       </div>
