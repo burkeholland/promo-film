@@ -28,8 +28,25 @@ const files = folder => readdirSync(folder, { withFileTypes: true }).flatMap(ent
 const comment = line => /^\s*(\/\/|\/\*|\*|<!--)/.test(line);
 const clean = line => line.replace(/^\s*(\/\/+|\/\*+|\*+|<!--)\s?/, '').replace(/\s*(\*\/|-->)\s*$/, '').trim();
 
+// Only what the cut can show: the films in PARTS and every module they import,
+// plus a stylesheet one of those names. A kit module no film uses has nothing
+// on screen to disclose. Without films in PARTS, every file counts.
+const { PARTS = [] } = await import('../film/edit.mjs');
+const all = files(join(root, 'film'));
+const films = [...new Set(PARTS.map(p => p.film).filter(Boolean))].map(f => join(root, 'film', 'scenes', `${f}.mjs`));
+const reached = new Set();
+const visit = file => {
+  if (reached.has(file) || !all.includes(file)) return;
+  reached.add(file);
+  const src = readFileSync(file, 'utf8');
+  for (const [, spec] of src.matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) visit(join(dirname(file), spec));
+  for (const css of all.filter(f => f.endsWith('.css'))) if (src.includes(css.split(sep).pop())) reached.add(css);
+};
+films.forEach(visit);
+const scanned = films.some(f => reached.has(f)) ? all.filter(f => reached.has(f)) : all;
+
 const found = [];
-for (const file of files(join(root, 'film')).sort()) {
+for (const file of scanned.sort()) {
   const lines = readFileSync(file, 'utf8').split(/\r?\n/);
   const used = new Set();
   lines.forEach((line, i) => {
