@@ -229,9 +229,12 @@ When they want a file instead: **Quick draft** in the preview, or `node deliver.
 When a team reviews it together: `node publish.mjs` puts the video in Promo Studio
 (https://studio.postrboard.com by default) and prints the studio link. It pushes the project to
 one private repo shared by every video, `<you>/promo-videos`, in a folder named `NAME`
-(`--repo owner/name`, `--branch`, `--path` change that), makes the studio project or reuses it,
-and uploads the recording and other media Git skips (`assets/video/`, `assets/sounds/`) as project
-assets. `--milestone` also uploads `build/<name>.mp4` as a milestone version. Run it again after
+(`--repo owner/name`, `--branch`, `--path` change that), and makes the studio project or reuses
+it. GitHub holds every source file, recordings and sounds included: everything under
+`assets/video/` and `assets/sounds/` is committed even if `.gitignore` skips it, and files over
+95 MB go through Git LFS (install it from https://git-lfs.com). The only file the studio stores
+is the rendered MP4: `--milestone` uploads `build/<name>.mp4` as a milestone version. Two
+publishes to the same repo take turns, and a push that doesn't land fails loudly. Run it again after
 each change: it only sends what changed, and says "Up to date" when nothing did. The first run
 opens the studio to Allow it; the key is saved in `~/.promo-studio/config.json`, never in the
 project (`PROMO_STUDIO_TOKEN` and `PROMO_STUDIO_URL` override it, for CI). Needs `gh` signed in.
@@ -280,7 +283,7 @@ the lines the films show on screen.
 | `node preview.mjs` | Live player with sound, caption editor, Notes, Submit, Quick draft / Export video / Download, and updates on save without stopping playback. Submit saves to `review/`; the Promo Film Review canvas delivers it to the agent. Every project's preview shares `http://127.0.0.1:4747/`, each under its own name. | instant |
 | `node deliver.mjs` | Everything a delivery needs: final video, storyboard, layout checks, captions, made-up list, and `build/<name>-delivery.md` | ~3x real time, seconds if nothing changed |
 | `node deliver.mjs --draft` | Review cut with sound, `build/<name>-draft.mp4` | about real time |
-| `node publish.mjs [--milestone]` | The video in Promo Studio for team review: pushes the folder to `<you>/promo-videos`, makes or reuses the studio project, uploads the recording (and `build/<name>.mp4` with `--milestone`), prints the link. Safe to run again. | seconds, plus upload |
+| `node publish.mjs [--milestone]` | The video in Promo Studio for team review: commits the folder, recording included, to `<you>/promo-videos` (Git LFS over 95 MB), makes or reuses the studio project, uploads `build/<name>.mp4` with `--milestone`, prints the link. Safe to run again. | seconds, plus upload |
 | `node render.mjs --scene S --sheet` | 12 frames of a scene on one picture | ~10 s |
 | `node render.mjs --scene S --stills 4,5.5` | Exact moments as PNG (`--sheet` adds the picture) | ~8 s |
 | `node render.mjs --all --sheet` | Storyboard: first, middle, last frame of every film | ~5 s a film |

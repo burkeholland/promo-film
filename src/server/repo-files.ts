@@ -1,7 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { createWriteStream, rmSync } from "node:fs";
+import { mkdir, open as openFile, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { and, eq } from "drizzle-orm";
-import { getDb, schema } from "@/server/db";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { env } from "@/server/env";
 import {
   forgetGitHubToken,
@@ -14,7 +17,6 @@ import {
   normalizePreviewPath,
 } from "@/server/github";
 import { HttpError } from "@/server/http";
-import { getVideoStorage, VideoStorageError } from "@/server/video-storage";
 
 export interface ByteRange {
   start: number;
@@ -26,9 +28,9 @@ export interface PreviewSource {
   size: number;
   mime: string;
   etag: string;
-  /** Git content at a commit SHA never changes; uploaded assets can be replaced. */
+  /** Git content at a commit SHA never changes. */
   immutable: boolean;
-  origin: "git" | "lfs" | "asset";
+  origin: "git" | "lfs";
   open(range?: ByteRange): Promise<ReadableStream<Uint8Array>>;
 }
 
@@ -86,8 +88,73 @@ class ByteCache {
   }
 }
 
+// Files this big (recordings, sounds) are kept on disk and read by range, not held in memory, so
+// seeking a recording committed to Git doesn't download it from GitHub again.
+export const SPILL_BYTES = 8 * 1024 * 1024;
+
+interface DiskBlob {
+  file: string;
+  size: number;
+}
+type GitBlob = { bytes: Uint8Array } | DiskBlob;
+
+class DiskCache {
+  private entries = new Map<string, DiskBlob>();
+  private total = 0;
+  private folder: string | null = null;
+
+  constructor(private limit: () => number) {}
+
+  get dir() {
+    if (!this.folder) {
+      const folder = path.join(env().PROMO_REPO_DISK_CACHE_DIR || tmpdir(), `promo-studio-blobs-${process.pid}`);
+      process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
+      this.folder = folder;
+    }
+    return this.folder;
+  }
+
+  newFile() {
+    return path.join(this.dir, randomBytes(12).toString("hex"));
+  }
+
+  get(key: string) {
+    const value = this.entries.get(key);
+    if (value) {
+      this.entries.delete(key);
+      this.entries.set(key, value);
+    }
+    return value;
+  }
+
+  add(key: string, value: DiskBlob) {
+    this.delete(key);
+    this.entries.set(key, value);
+    this.total += value.size;
+    const limit = this.limit();
+    for (const [oldest, entry] of this.entries) {
+      // The newest entry stays even when it alone is over the limit.
+      if (this.total <= limit || oldest === key) break;
+      this.delete(oldest, entry);
+    }
+  }
+
+  delete(key: string, value = this.entries.get(key)) {
+    if (!value) return;
+    this.entries.delete(key);
+    this.total -= value.size;
+    // A reader that already opened the file keeps reading it.
+    void rm(value.file, { force: true }).catch(() => {});
+  }
+
+  clear() {
+    for (const key of [...this.entries.keys()]) this.delete(key);
+  }
+}
+
 const gitCache = new ByteCache(() => env().PROMO_REPO_CACHE_MB * 1024 * 1024);
-const inflight = new Map<string, Promise<Uint8Array | null>>();
+const diskCache = new DiskCache(() => env().PROMO_REPO_DISK_CACHE_MB * 1024 * 1024);
+const inflight = new Map<string, Promise<GitBlob | null>>();
 const lfsLinks = new Map<
   string,
   { href: string; header: Record<string, string>; expiresAt: number }
@@ -95,8 +162,35 @@ const lfsLinks = new Map<
 
 export function clearRepoFileCache() {
   gitCache.clear();
+  diskCache.clear();
   inflight.clear();
   lfsLinks.clear();
+}
+
+async function spill(body: ReadableStream<Uint8Array> | Uint8Array): Promise<DiskBlob> {
+  await mkdir(diskCache.dir, { recursive: true });
+  const file = diskCache.newFile();
+  let size = 0;
+  try {
+    if (body instanceof Uint8Array) {
+      await writeFile(file, body);
+      size = body.byteLength;
+    } else {
+      const counter = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          size += chunk.length;
+          if (size > MAX_RAW_FILE) done(new HttpError(413, "Preview file is too large"));
+          else done(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(body as import("node:stream/web").ReadableStream), counter, createWriteStream(file));
+    }
+  } catch (error) {
+    await rm(file, { force: true }).catch(() => {});
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(502, "GitHub file request failed");
+  }
+  return { file, size };
 }
 
 function bytesStream(bytes: Uint8Array, range?: ByteRange): ReadableStream<Uint8Array> {
@@ -121,11 +215,11 @@ export function parseLfsPointer(bytes: Uint8Array): { oid: string; size: number 
 
 const encodePath = (value: string) => value.split("/").map(encodeURIComponent).join("/");
 
-async function fetchGitBytes(
+async function fetchGitBlob(
   project: PreviewProject,
   sha: string,
   fullPath: string,
-): Promise<Uint8Array | null> {
+): Promise<GitBlob | null> {
   if (mockEnabled()) {
     // Test commits can override single files: testdata/mock-revisions/<sha>/<path>.
     const roots = [path.join(MOCK_ROOT, "..", "mock-revisions", sha), MOCK_ROOT];
@@ -133,7 +227,7 @@ async function fetchGitBytes(
       const file = path.join(root, fullPath);
       if (!isInside(root, file)) return null;
       try {
-        return new Uint8Array(await readFile(file));
+        return { bytes: new Uint8Array(await readFile(file)) };
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === "ENOENT" || code === "ENOTDIR") continue;
@@ -182,28 +276,37 @@ async function fetchGitBytes(
     await response.body?.cancel();
     return null;
   }
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_RAW_FILE) {
+  const length = Number(response.headers.get("content-length") ?? 0);
+  if (length > MAX_RAW_FILE) {
     await response.body?.cancel();
     throw new HttpError(413, "Preview file is too large");
   }
+  if (length >= SPILL_BYTES && response.body) return spill(response.body);
   // arrayBuffer keeps binary files byte-for-byte (images, fonts, media).
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.byteLength > MAX_RAW_FILE) throw new HttpError(413, "Preview file is too large");
-  return bytes;
+  if (bytes.byteLength >= SPILL_BYTES) return spill(bytes);
+  return { bytes };
 }
 
-async function gitBytes(project: PreviewProject, sha: string, fullPath: string) {
+async function gitBlob(project: PreviewProject, sha: string, fullPath: string): Promise<GitBlob | null> {
   const key = `${mockEnabled() ? "mock" : `${project.repoOwner}/${project.repoName}`.toLowerCase()}@${sha}:${fullPath}`;
   const cached = gitCache.get(key);
-  if (cached) return cached;
+  if (cached) return { bytes: cached };
+  const onDisk = diskCache.get(key);
+  if (onDisk) return onDisk;
   let pending = inflight.get(key);
   if (!pending) {
-    pending = fetchGitBytes(project, sha, fullPath).finally(() => inflight.delete(key));
+    pending = fetchGitBlob(project, sha, fullPath)
+      .then((blob) => {
+        if (blob && "bytes" in blob) gitCache.set(key, blob.bytes);
+        else if (blob) diskCache.add(key, blob);
+        return blob;
+      })
+      .finally(() => inflight.delete(key));
     inflight.set(key, pending);
   }
-  const bytes = await pending;
-  if (bytes) gitCache.set(key, bytes);
-  return bytes;
+  return pending;
 }
 
 async function lfsDownload(project: PreviewProject, oid: string, size: number) {
@@ -325,36 +428,9 @@ function lfsSource(
   };
 }
 
-async function assetSource(projectId: string, assetPath: string): Promise<PreviewSource | null> {
-  const db = await getDb();
-  const [asset] = await db
-    .select()
-    .from(schema.projectAssets)
-    .where(
-      and(eq(schema.projectAssets.projectId, projectId), eq(schema.projectAssets.path, assetPath)),
-    )
-    .limit(1);
-  if (!asset) return null;
-  return {
-    size: asset.size,
-    mime: asset.mime,
-    etag: asset.sha256,
-    immutable: false,
-    origin: "asset",
-    async open(range) {
-      try {
-        return await getVideoStorage().stream(asset.storageKey, range);
-      } catch (error) {
-        if (error instanceof VideoStorageError) throw new HttpError(503, error.message);
-        throw error;
-      }
-    },
-  };
-}
-
 /**
- * Resolves a preview path at a revision. Git content comes first (Git LFS pointers resolve to
- * their object); a path the revision does not have falls back to an uploaded project asset.
+ * Resolves a preview path at a revision. GitHub is the only store for source files: content
+ * comes from Git, and Git LFS pointers resolve to their object.
  */
 export async function readPreviewSource(
   project: PreviewProject,
@@ -364,12 +440,33 @@ export async function readPreviewSource(
   const normalized = normalizePreviewPath(filePath);
   const fullPath = path.posix.join(project.repoPath.replaceAll("\\", "/"), normalized);
   const mime = mimeFor(fullPath);
-  // An uploaded recording replaces whatever Git has at the same path (often a placeholder).
-  if (/^assets\/(?:video|sounds)\//.test(normalized)) {
-    const uploaded = await assetSource(project.id, normalized);
-    if (uploaded) return uploaded;
+  const blob = await gitBlob(project, revisionSha, fullPath);
+  if (blob && "file" in blob) {
+    return {
+      size: blob.size,
+      mime,
+      etag: `${revisionSha}:${fullPath}`,
+      immutable: true,
+      origin: "git",
+      async open(range) {
+        let current: GitBlob | null = blob;
+        for (let attempt = 0; attempt < 2 && current; attempt += 1) {
+          if ("bytes" in current) return bytesStream(current.bytes, range);
+          try {
+            const handle = await openFile(current.file, "r");
+            const stream = handle.createReadStream(range ? { start: range.start, end: range.end } : {});
+            return Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            // Dropped from the disk cache since it was resolved: fetch it again.
+            current = await gitBlob(project, revisionSha, fullPath);
+          }
+        }
+        throw new HttpError(404, "File not found");
+      },
+    };
   }
-  const bytes = await gitBytes(project, revisionSha, fullPath);
+  const bytes = blob?.bytes;
   if (bytes) {
     const pointer = parseLfsPointer(bytes);
     if (pointer && !mockEnabled()) return lfsSource(project, pointer, mime);

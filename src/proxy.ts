@@ -37,6 +37,6 @@ export function proxy(request: NextRequest) {
 // so they are left out of the matcher.
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|api/projects/[^/]+/(?:assets|cuts/[^/]+/parts)).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/projects/[^/]+/cuts/[^/]+/parts).*)",
   ],
 };

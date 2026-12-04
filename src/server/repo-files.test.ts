@@ -19,6 +19,8 @@ for (let i = 0; i + 4 <= recording.length; i += 4) recording.writeUInt32LE((i * 
 const oid = createHash("sha256").update(recording).digest("hex");
 const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${recording.length}\n`;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+// A recording committed to Git as a normal file, big enough to be kept on disk.
+const plain = recording.subarray(0, 12 * 1024 * 1024 + 7);
 
 describe("preview sources from GitHub (no mock)", () => {
   const hits = { raw: 0, batch: 0, download: 0, ranges: [] as string[] };
@@ -42,6 +44,8 @@ describe("preview sources from GitHub (no mock)", () => {
           response.writeHead(200, { "content-type": "application/octet-stream" }).end(Buffer.from(png));
         } else if (file === "assets/video/take.mp4") {
           response.writeHead(200, { "content-type": "application/octet-stream" }).end(pointer);
+        } else if (file === "assets/video/plain.mp4") {
+          response.writeHead(200, { "content-type": "application/octet-stream", "content-length": plain.length }).end(plain);
         } else {
           response.writeHead(404).end();
         }
@@ -176,6 +180,22 @@ describe("preview sources from GitHub (no mock)", () => {
     expect(sha256(new Uint8Array(await whole.arrayBuffer()))).toBe(oid);
     // The signed link is reused until it nears expiry instead of asking the batch API every time.
     expect(hits.batch).toBe(1);
+  });
+
+  it("downloads a large Git recording once, then serves byte ranges from disk", async () => {
+    const before = hits.raw;
+    const head = await fetch(`${previewBase}/media/plain.mp4`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-length")).toBe(String(plain.length));
+    for (const start of [0, 9 * 1024 * 1024 + 3, plain.length - 4096]) {
+      const end = Math.min(start + 65_535, plain.length - 1);
+      const part = await fetch(`${previewBase}/media/plain.mp4`, { headers: { Range: `bytes=${start}-${end}` } });
+      expect(part.status).toBe(206);
+      expect(sha256(new Uint8Array(await part.arrayBuffer()))).toBe(sha256(plain.subarray(start, end + 1)));
+    }
+    const whole = await fetch(`${previewBase}/media/plain.mp4`);
+    expect(sha256(new Uint8Array(await whole.arrayBuffer()))).toBe(sha256(plain));
+    expect(hits.raw - before).toBe(1);
   });
 
   it("answers 404 for files the commit does not have", async () => {

@@ -1,31 +1,15 @@
-import { HttpError, json, requireActor, requireProjectAccess, route } from "@/server/http";
-import { listProjectAssets, uploadProjectAsset } from "@/server/assets";
+import { NextResponse } from "next/server";
 
-type Context = { params: Promise<{ id: string }> };
-
-export const GET = route(async (request, { params }: Context) => {
-  const actor = await requireActor(request);
-  const { id } = await params;
-  await requireProjectAccess(id, actor, "view");
-  return json({ assets: await listProjectAssets(id) });
-});
-
-// Recordings and sounds that are not in Git (ignored, or too large) are uploaded here and served
-// by the preview at the same path, e.g. PUT ?path=assets/video/recording.mp4 with the raw bytes.
-export const PUT = route(async (request, { params }: Context) => {
-  const actor = await requireActor(request);
-  const { id } = await params;
-  await requireProjectAccess(id, actor, "comment");
-  const assetPath = new URL(request.url).searchParams.get("path");
-  if (!assetPath) throw new HttpError(400, "path is required");
-  if (!request.body) throw new HttpError(400, "The asset body is empty");
-  const length = request.headers.get("content-length");
-  const expected = length === null ? undefined : Number(length);
-  if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) {
-    throw new HttpError(400, "Content-Length is invalid");
-  }
-  return json(
-    { asset: await uploadProjectAsset(id, actor, assetPath, request.body, expected) },
-    { status: 201 },
+// Recordings used to be uploaded here. GitHub now holds every source file, so older copies of
+// publish.mjs that still call this get a clear message instead of a bare 404.
+const gone = () =>
+  NextResponse.json(
+    {
+      error:
+        "Promo Studio no longer stores recordings; they're committed to Git now. Copy the latest publish.mjs from the promo-film skill template into this folder and run it again.",
+    },
+    { status: 410 },
   );
-});
+
+export const GET = gone;
+export const PUT = gone;
