@@ -26,7 +26,8 @@ Built and used on Windows. Commands below work in PowerShell.
 - Node 22 or newer
 - Microsoft Edge (the renderer drives the installed browser)
 - ffmpeg and ffprobe on the PATH
-- Python 3 with `pip install faster-whisper numpy matplotlib`
+- Python 3 with `pip install faster-whisper numpy matplotlib`. On Windows on Arm, use an x64 Python;
+  faster-whisper has no Arm build.
 - Git, and the GitHub CLI (`gh`) signed in, to publish to Studio
 
 On a machine that blocks the public package registries, put `gh detour run --` in front of
@@ -56,15 +57,18 @@ To start a project by hand:
 node "$HOME/.copilot/skills/promo-film/scripts/new-project.mjs" my-video
 cd my-video
 node preview.mjs                     # live preview with sound, prints its link
-node render.mjs --all --sheet        # storyboard stills in build/stills/
+node render.mjs --scene demo --sheet # one scene as a contact sheet in build/stills/
 ```
+
+It prints the next steps: put your recording in `assets/video/`, then
+`python tools/transcribe.py` times every word.
 
 In the preview, Space plays, the arrow keys step a frame, `[` and `]` jump between parts, and
 **N writes a note at the frame you're on**.
 
 ### Render the MP4
 
-Rendering runs on your machine with Edge and ffmpeg:
+Once the edit has parts and a recording, rendering runs on your machine with Edge and ffmpeg:
 
 ```
 node deliver.mjs --draft     # quick review cut, build/<name>-draft.mp4, about real time
@@ -105,8 +109,8 @@ Open http://localhost:3000 and use **Sign in locally** as `burkeholland`. That l
   into your agent. It points at `http://localhost:3000/api/mcp`. For a stdio server instead, run
   `npm run mcp` with `PROMO_STUDIO_TOKEN` set to that key.
 
-Checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e` (uses Edge) and
-`npm run mcp:smoke`.
+Checks: `npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` (uses Edge).
+`npm run mcp:smoke` checks a running Studio and needs `PROMO_STUDIO_TOKEN` set to a key.
 
 `docker compose up --build` runs the production image with PostgreSQL on http://localhost:8080.
 [deploy/README.md](deploy/README.md) covers hosting on Azure Container Apps.

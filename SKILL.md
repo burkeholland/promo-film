@@ -152,7 +152,7 @@ node SKILL/scripts/new-project.mjs <folder> --name <video-name>
 
 Copies the whole toolkit (`SKILL/template`) so the project stands alone. Needs Node 22+,
 Microsoft Edge, ffmpeg, and Python with `pip install faster-whisper numpy matplotlib` (the
-transcript and the sound tools).
+transcript and the sound tools). On Windows on Arm, use the x64 Python: faster-whisper has no Arm build.
 
 ### 1. Take in the material (one round of questions, not five)
 
