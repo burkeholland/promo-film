@@ -188,8 +188,26 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   });
   await expect(owner.page.locator(".frame-chip")).toContainText("frame 75", { timeout: 20_000 });
   await expect(owner.page.locator(".review-strip")).toContainText(/demo/i);
-  await owner.page.getByLabel("Add a note at this frame").fill("The title should land sooner.");
-  await owner.page.getByRole("button", { name: "Pin note" }).click();
+  // The note box grows with its text up to three lines, then scrolls.
+  const noteBox = owner.page.getByLabel("Add a note at this frame");
+  const boxHeight = () => noteBox.evaluate((element) => element.getBoundingClientRect().height);
+  await noteBox.fill("One line");
+  const oneLine = await boxHeight();
+  await noteBox.fill("One\nTwo");
+  await expect.poll(boxHeight).toBeGreaterThan(oneLine * 1.6);
+  await noteBox.fill("One\nTwo\nThree");
+  const threeLines = await boxHeight();
+  expect(threeLines).toBeGreaterThan(oneLine * 2.4);
+  await noteBox.fill("One\nTwo\nThree\nFour\nFive");
+  await expect.poll(boxHeight).toBe(threeLines);
+  expect(await noteBox.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  await noteBox.fill("");
+  await expect.poll(boxHeight).toBe(oneLine);
+  await noteBox.fill("The title should land sooner.");
+  await noteBox.press("Shift+Enter");
+  await expect(noteBox).toHaveValue("The title should land sooner.\n");
+  await noteBox.press("Backspace");
+  await noteBox.press("Enter");
   await expect(owner.page.getByText("The title should land sooner.")).toBeVisible();
   await expect(reviewer.page.getByText("The title should land sooner.")).toBeVisible({
     timeout: 20_000,
@@ -398,7 +416,7 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   // Open the first note's thread, reply, and hand it to Copilot.
   await page.getByRole("button", { name: /The cursor jumps too early/ }).click();
   await page.getByLabel("Reply", { exact: true }).fill("It lands before the field is ready.");
-  await page.getByRole("button", { name: "Send reply" }).click();
+  await page.getByLabel("Reply", { exact: true }).press("Enter");
   await expect(page.getByText("It lands before the field is ready.")).toBeVisible();
   await page.getByRole("button", { name: "Assign", exact: true }).click();
   await page.getByRole("menuitem", { name: /Copilot/ }).click();

@@ -2241,8 +2241,15 @@ button.bubble:hover {
 }
 
 textarea.composer-input {
-  max-height: 120px;
-  padding: 2px 0;
+  margin: 2px 0;
+}
+
+/* Once the text wraps, the pill becomes a rounded box so the lines clear its corners. */
+.composer:has(.composer-input[data-tall]),
+.reply:has(.composer-input[data-tall]) {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  border-radius: 28px;
 }
 
 .reply .composer-input {
