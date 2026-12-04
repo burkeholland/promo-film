@@ -969,7 +969,7 @@ export function Thread({
 
   async function sendReply(event: FormEvent) {
     event.preventDefault();
-    if (!reply.trim()) return;
+    if (busy || !reply.trim()) return;
     if (await call("reply", { body: reply })) setReply("");
   }
 
@@ -1256,6 +1256,7 @@ export function Thread({
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                   event.preventDefault();
+                  if (busy) return;
                   event.currentTarget.form?.requestSubmit();
                 }}
               />
