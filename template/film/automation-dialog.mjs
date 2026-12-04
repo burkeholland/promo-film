@@ -1,4 +1,4 @@
-import { DEFAULT_CHIP, FG, H, MUTED, W, WIN, h, icon, label, place, px, rect } from './kit.mjs';
+import { DEFAULT_CHIP, FG, H, MUTED, W, WIN, h, icon, label, modelChip, place, setModelChip, px, rect } from './kit.mjs';
 import { buildField, popInOut, showText } from './app.mjs';
 import { inside, mix } from './kit.mjs';
 import { out, span } from './motion.mjs';
@@ -62,7 +62,7 @@ export function buildAutomationDialog(win) {
   const prompt = buildField(viewport, 'Describe what this automation should do. Type / for skills...', '', { x: 12, y: 10, size: 14, line: 21, width: 570 });
   const bar = h('div', 'ad-model-bar', composer);
   h('div', 'cbtn', bar, 'Autopilot');
-  const chip = h('div', 'cbtn', bar, DEFAULT_CHIP);
+  const chip = modelChip(bar);
   const tray = h('div', 'ad-repo-bar', composer);
   const repo = h('div', 'ad-repo-choice', tray);
   inline(repo, 'folder', 12);
@@ -94,7 +94,7 @@ export function buildAutomationDialog(win) {
       unsaved.style.visibility = nameText || promptText || project ? 'inherit' : 'hidden';
       repoText.textContent = project || 'Select repository';
       hours.text.textContent = hour;
-      chip.textContent = model;
+      if (chip.textContent !== model) setModelChip(chip, model);
       additional.style.display = tools.style.display = cloud ? '' : 'none';
       environment.style.display = workspace.style.display = cloud ? 'none' : '';
       const on = cloud ? out(span(t, cloudAt, cloudAt + .22)) : 0;

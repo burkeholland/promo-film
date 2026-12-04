@@ -32,15 +32,34 @@ export const ASTRA = { name: 'GPT-6 Astra', logo: 'openai', context: '400K · 1.
 export const GEMINI = { name: 'Gemini 3.8 Flash', logo: 'google', context: '1M', reasoning: '4 levels', input: '50', cached: '5', output: '300' };
 export const GROK = { name: 'Grok 4.7', logo: 'xai', context: '256K · 2M', reasoning: '3 levels', input: '300', cached: '75', output: '1,500' };
 export const KIMI = { name: 'Kimi K3', logo: 'moonshot', context: '256K', reasoning: '2 levels', input: '60', cached: '15', output: '250' };
-// The order of the picker: the four the opening names, in the order it names
-// them, then the rest.
-export const MODELS = [OPUS, ASTRA, FABLE, SOL, SOL6, SOL56, SONNET, GEMINI, GROK, KIMI];
+// Copilot Fusion routes across providers, so its chip carries the GitHub mark.
+// Its reasoning levels are Standard, High and Max; videos show High, so the
+// chip reads: the mark, then "Copilot Fusion · High".
+// DRAWN: Fusion's card numbers in the picker are placeholders.
+export const FUSION = { name: 'Copilot Fusion', logo: 'github', effort: 'High', levels: ['Standard', 'High', 'Max'], chipLogo: true, context: '400K · 1.1M', reasoning: '3 levels', input: '200', cached: '20', output: '1,000' };
+// The order of the picker: the default first, then the rest.
+export const MODELS = [FUSION, OPUS, ASTRA, FABLE, SOL, SOL6, SOL56, SONNET, GEMINI, GROK, KIMI];
 // The model the app is on when a scene opens: the composer's chip, the menu's
-// Model and Context window rows, and the check mark in the list. It is
-// GPT-6 Sol unless the person names another model for the video. Change
-// it here, never in a scene, and keep it in MODELS so it has a row to check.
-export const DEFAULT_MODEL = SOL6;
-export const DEFAULT_CHIP = `${DEFAULT_MODEL.name} · Medium`;
+// Model, Effort and Context window rows, and the check mark in the list. It
+// is Copilot Fusion at High effort in every video unless the person names
+// another model. Change it here, never in a scene, and keep it in MODELS so
+// it has a row to check.
+export const DEFAULT_MODEL = FUSION;
+export const DEFAULT_EFFORT = DEFAULT_MODEL.effort ?? 'Medium';
+export const DEFAULT_CHIP = `${DEFAULT_MODEL.name} · ${DEFAULT_EFFORT}`;
+// The composer's model chip. On the default model it shows that model's mark
+// first when the app does (`chipLogo`). A scene that changes the chip's text
+// calls setModelChip, since setting textContent would drop the mark.
+export function setModelChip(node, text = DEFAULT_CHIP) {
+  node.textContent = text;
+  const mark = text === DEFAULT_CHIP && DEFAULT_MODEL.chipLogo;
+  node.style.paddingLeft = mark ? '26px' : '';
+  if (mark) logo(node, DEFAULT_MODEL.logo, 8, 7, 14);
+  return node;
+}
+export function modelChip(parent, text = DEFAULT_CHIP) {
+  return setModelChip(h('div', 'cbtn', parent), text);
+}
 
 // HydraFusion and Aion Flash aren't in the app yet, so their rows follow the
 // user's description. A local model costs no AI credits.

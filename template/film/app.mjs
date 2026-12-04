@@ -3,7 +3,7 @@
 // (work/home-window.png) and the screen recording of the model picker.
 import { clamp, lerp, out, span } from './motion.mjs';
 import {
-  AUTOPILOT, COMPARE, DEFAULT_CHIP, DEFAULT_MODEL, DW, DH, FG, H, HINT, ICON, ICON_INK, INTERACTIVE, MODES, MUTED, NS, USER, W, WIN,
+  AUTOPILOT, COMPARE, DEFAULT_CHIP, DEFAULT_EFFORT, DEFAULT_MODEL, FUSION, modelChip, DW, DH, FG, H, HINT, ICON, ICON_INK, INTERACTIVE, MODES, MUTED, NS, USER, W, WIN,
   h, icon, image, label, logo, mark, panelIcon, place, px, rect, value,
 } from './kit.mjs';
 
@@ -29,18 +29,16 @@ const SUGGESTIONS = [
 export const MENU_ROWS = [
   { label: 'Auto', top: 4, toggle: true },
   { label: 'Model', top: 41 },
-  { label: 'Effort', top: 69, value: 'Medium' },
+  { label: 'Effort', top: 69, value: DEFAULT_EFFORT },
   { label: 'Context window', top: 97, context: true },
 ];
 export const MODEL_ROW = 1;
-// With Auto on, the rows under the divider give way to what Auto optimizes
-// for, and Efficiency is checked. Hit tests number these rows from LEVEL_ROW.
-export const LEVELS = [
-  { label: 'Efficiency', top: 69 },
-  { label: 'Balance', top: 97 },
-  { label: 'Intelligence', top: 125 },
-];
-export const CHOSEN = 0;
+// With Auto on, the app names it Copilot Fusion and the rows under the divider
+// give way to its effort levels (Standard, High, Max), with High checked.
+// Hit tests number these rows from LEVEL_ROW.
+export const LEVELS = FUSION.levels.map((label, i) => ({ label, top: 69 + 28 * i }));
+export const CHOSEN = Math.max(0, FUSION.levels.indexOf(FUSION.effort));
+export const AUTO_CHIP = `${FUSION.name} · ${FUSION.levels[CHOSEN]}`;
 export const LEVEL_ROW = 10;
 export const MENU = { w: 272, h: 129, auto: 157 };
 export const LIST = { w: 288, first: 68.7, pitch: 28 };
@@ -230,7 +228,7 @@ export function buildHome(ui, { chip: chipText = DEFAULT_CHIP, prompt = '', proj
   const bar = place(h('div', 'cbar', composer), 8, 58);
   icon(h('div', 'cbtn sq', bar), 'plus', 6.64, 6.64, 16, MUTED);
   const modeChip = h('div', 'cbtn', bar, mode);
-  const chip = h('div', 'cbtn', bar, chipText);
+  const chip = modelChip(bar, chipText);
   icon(composer, 'mic', 698.84, 64.64, 16, MUTED);
   const send = place(h('div', 'send', composer), 730.1, 60);
   icon(send, 'arrow-up', 4, 4, 16, '#fff');
@@ -288,7 +286,7 @@ export function buildMenu(pops, model = DEFAULT_MODEL) {
   const below = h('div', 'layer', menu);
   const levels = h('div', 'layer', menu);
   levels.style.visibility = 'hidden';
-  label(levels, 'Optimized for', 12, 47, { size: 12, line: 16, color: MUTED, weight: 600 });
+  label(levels, 'Effort level', 12, 47, { size: 12, line: 16, color: MUTED, weight: 600 });
   LEVELS.forEach((row, i) => {
     if (i === CHOSEN) icon(levels, 'check', 12, row.top + 7, 14, MUTED);
     label(levels, row.label, 34, row.top + 4);

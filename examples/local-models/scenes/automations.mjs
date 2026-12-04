@@ -15,7 +15,7 @@ import { clamp, lerp, out, span } from '../motion.mjs';
 import { clock } from '../timeline.mjs';
 import {
   AION, COPILOT, DEFAULT_CHIP, FG, H, HINT, HYDRA, ICON_INK, LOCAL, MODELS, MUTED, OTHERS, W, WIN,
-  h, icon, imagesDecoded, inside, label, loadAssets, mix, place, px, r3, rect,
+  h, icon, imagesDecoded, inside, label, loadAssets, mix, place, px, r3, rect, setModelChip,
 } from '../kit.mjs';
 import {
   MENU, MODEL_ROW, NAV, NAV_TOP, PROJECTS, autoRowAt, autoState, beamAt, buildCard, buildCursor, buildField, buildIBeam,
@@ -432,7 +432,7 @@ export default async function automations() {
     // The chip: Auto, then the last model once Auto is off, then Aion.
     const state = auto(t);
     const text = back ? `${AION.name} · Medium` : state.on ? 'Auto · Efficiency' : DEFAULT_CHIP;
-    if (D.chip.textContent !== text) D.chip.textContent = text;
+    if (D.chip.textContent !== text) setModelChip(D.chip, text);
     const chipHot = sample(sim.chipHot, t);
     const chipDown = pressed && t >= CUE.chipClick && t < CUE.chipClick + .2;
     D.chip.style.background = chipDown ? '#e8ebee' : `rgba(242, 243, 244, ${chipHot})`;

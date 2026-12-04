@@ -48,7 +48,7 @@ or the audio changes. Speed of each review round matters more than polish on any
 2. Screenshots of every screen you talk about, at 100% zoom, plus one short screen recording of
    anything that moves (menus, hovers). The recording is where hover colors and timings come from.
 3. Anything that must be different from the screenshots: names, model lists, things to hide.
-   The app is shown running GPT-6 Sol unless you name another model.
+   The app is shown running Copilot Fusion (High) unless you name another model.
 
 **Say** what you want in plain words. These all work:
 
@@ -100,8 +100,10 @@ Each of these cost a round of review, or a day, the first time.
    the app should be moving (typing, a menu, rows arriving, a spinner).
 5. **Names are data.** A product or model name lives in one constant in `film/kit.mjs`. Internal
    or unreleased things in the screenshots (staff labels, internal nav items) come out at the kit.
-   The model the app is on is one of those constants, `DEFAULT_MODEL`, and it is GPT-6 Sol:
-   the composer's chip, the picker's Model row and the checked row in the list all follow it.
+   The model the app is on is one of those constants, `DEFAULT_MODEL`, and it is Copilot Fusion
+   at High effort in every video: the composer's chip (the GitHub mark, then "Copilot Fusion ·
+   High"), the CLI's footer, the picker's Model and Effort rows and the checked row in the list all
+   follow it. Fusion's reasoning levels are Standard, High and Max; a reasoning menu lists all three.
    Show another model only when the person names one (a model in their screenshots does not
    count), and change it there, never in a scene. The picker shows every model in `MODELS`,
    but never an EAP model (any name with "EAP" in it) or GPT-5.6 Sol Fast: both are internal

@@ -37,6 +37,8 @@ its own render code in frames, one per state. `examples/web-frontend-kit/` is th
 | --- | --- |
 | `kit.mjs` | Sizes (`DW`, `DH`, `WIN`, `W`, `H`), the app's colors, **the model list, every model name and `DEFAULT_MODEL`** (the model the app is on), DOM helpers (`h`, `place`, `label`, `value`, `icon`, `logo`, `image`, `rect`, `inside`, `mix`), `loadAssets(icons, pictures)`, `imagesDecoded()` |
 | `app.mjs` | The desktop, the window and sidebar, the home page and composer, the model picker (menu, Auto switch and levels, model list, details card), a Windows toast, the arrow and I-beam pointers, popup motion, and `film(stage, shot)` |
+| `cli.mjs` | The Copilot CLI in Windows Terminal, measured from a screenshot: the tab strip, the Current / Sessions / Issues / Pull requests / Gists tabs, the banner with the mascot, the Run on line, the input bar and an idle footer with `DEFAULT_CHIP`. `buildCli(parent, { x, y, scale })` returns `content` (rows go here), `typed`, `caret` and `scroll(v)`. Load `CLI_ICONS` first. |
+| `home.mjs` | The app's home page with no sidebar (the mark, the composer, the Computer / Chat / model / Autopilot row and three suggestions), measured from a screenshot, for small panels. `buildAppHome(parent, { x, y, scale })`. Load `HOME_ICONS` first. |
 | `session.mjs` | The session page: header, composer with stop button, and the timeline (tool rows, model changes, sub agents, user bubbles, streamed markdown replies, the working spinner, auto scroll) |
 | `automations.mjs` | A populated Automations gallery with source filters, automation cards and recent runs. Source-informed layout, not yet screenshot-matched. New running entries preserve previous completed runs. |
 | `automation-dialog.mjs` | A source-informed creation dialog and reusable menus, including multi-select check marks. Local and cloud controls share a stable footer. |
@@ -67,9 +69,9 @@ const { ui, pops, session, showSession, navHover } =
 //  showSession(true, false): the session is listed, but the highlight stays on the page the app is on
 //  navRect(i): where sidebar row i is
 
-// The model the app is on is kit.mjs's DEFAULT_MODEL (GPT-6 Sol) wherever a scene does not
-// pass one: buildHome's and buildSession's chip (DEFAULT_CHIP, "GPT-6 Sol · Medium"),
-// buildMenu's second argument and buildList's third.
+// The model the app is on is kit.mjs's DEFAULT_MODEL (Copilot Fusion) wherever a scene does not
+// pass one: buildHome's and buildSession's chip (DEFAULT_CHIP, "Copilot Fusion · High", drawn
+// by modelChip with the GitHub mark first), buildMenu's second argument and buildList's third.
 const home = buildHome(ui, { chip, project, branch, mode });
 //  home.page  home.composer  home.chip  home.send  home.cards
 showText(home, text, caretOn, home.send);         // typed text, caret, and the send button's state
@@ -178,9 +180,10 @@ successful run turning into a failure.
 
 ## Data to set per video
 
-- `kit.mjs`: `DEFAULT_MODEL`, the model the app is on (the chip, the menu's Model and Context
-  window rows, the check mark in the list). It is GPT-6 Sol. Change it only when the person
-  names another model for the video.
+- `kit.mjs`: `DEFAULT_MODEL`, the model the app is on (the chip, the menu's Model, Effort and
+  Context window rows, the check mark in the list). It is Copilot Fusion at High effort, and the
+  chip shows the GitHub mark then "Copilot Fusion · High". Change it only when the person names
+  another model for the video.
 - `kit.mjs`: `MODELS` never holds an EAP model (any name with "EAP" in it) or GPT-5.6 Sol Fast.
   Both are internal only, so leave them out even when a screenshot shows them.
 - `kit.mjs`: `MODELS` and the model constants (name, logo, context, prices), `LOCAL`, `USER` (the

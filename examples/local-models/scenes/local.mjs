@@ -10,7 +10,7 @@
 // open on it. Past the push, the camera only creeps.
 import { clamp, out, smooth, span } from '../motion.mjs';
 import { clock } from '../timeline.mjs';
-import { COPILOT, DH, DW, FG, HYDRA, LOCAL, MODELS, MUTED, OTHERS, W, WIN, h, imagesDecoded, inside, loadAssets, mix, place, px, r3, rect } from '../kit.mjs';
+import { COPILOT, DH, DW, FG, HYDRA, LOCAL, MODELS, MUTED, OTHERS, W, WIN, h, imagesDecoded, inside, loadAssets, mix, place, px, r3, rect, setModelChip } from '../kit.mjs';
 import {
   CARD, LEVELS, LIST, MENU_ROWS, MODEL_ROW, autoRowAt, autoState, buildCard, buildCursor, buildHome, buildList, buildMenu, buildStage,
   buildWindow, film, layoutPicker, listRowAt, menuRowAt, placeListHl, placeMenuHl, pointAt, popIn, popInOut, setAuto,
@@ -236,7 +236,7 @@ export default async function local() {
 
     // With Auto on, the chip names the level instead of a model.
     const text = state.on ? 'Auto · Efficiency' : chipText;
-    if (home.chip.textContent !== text) home.chip.textContent = text;
+    if (home.chip.textContent !== text) setModelChip(home.chip, text);
     const hot = sample(sim.chipHot, t);
     const pressed = path.down(t) && t < CUE.chipClick + .2;
     home.chip.style.background = pressed ? '#e8ebee' : `rgba(242, 243, 244, ${hot})`;

@@ -3,7 +3,7 @@
 // works, and the composer stays at the bottom. Measured from screenshots 03
 // and 08 (assets/screens), in window px of our 1372 x 739 window.
 import { clamp, random, span } from './motion.mjs';
-import { DEFAULT_CHIP, FG, H, INTERACTIVE, MUTED, NS, W, h, icon, image, label, logo, place, px } from './kit.mjs';
+import { DEFAULT_CHIP, DEFAULT_EFFORT, modelChip, FG, H, INTERACTIVE, MUTED, NS, W, h, icon, image, label, logo, place, px } from './kit.mjs';
 import { buildField } from './app.mjs';
 
 export const DETAIL = '#818b98';
@@ -121,7 +121,7 @@ function buildComposer(page, { chip, placeholder, prompt, mode, frame = COMPOSER
   const bar = place(h('div', 'cbar', box), 8, 58);
   icon(h('div', 'cbtn sq', bar), 'plus', 6.64, 6.64, 16, MUTED);
   const modeChip = h('div', 'cbtn', bar, mode);
-  const chipNode = h('div', 'cbtn', bar, chip);
+  const chipNode = modelChip(bar, chip);
   // Right side items keep the home composer's distances from the right edge.
   const right = frame.w - 766;
   const eye = place(h('div', 'eyebtn', box), right + 662.3, 60.64, 24, 24);
@@ -331,7 +331,7 @@ export function makeTimeline(page, bottom, top = VIEW_TOP, { col = COL, viewW = 
     }
     return add({ kind: 'row', nest, line }, node);
   };
-  const model = (m, provider, opts = {}) => row({ logo: m.logo, text: `Model ${opts.will ? 'will change' : 'changed'} to ${m.name} · ${provider}`, effort: 'Medium', ...opts });
+  const model = (m, provider, opts = {}) => row({ logo: m.logo, text: `Model ${opts.will ? 'will change' : 'changed'} to ${m.name} · ${provider}`, effort: DEFAULT_EFFORT, ...opts });
   // Copilot stopping to ask: a comment icon, "Asking user:" and the question,
   // lighter and cut short with an ellipsis. `asked.answered(on)` turns the
   // label into "Asked user:" once there is an answer.
