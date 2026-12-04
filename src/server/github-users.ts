@@ -2,7 +2,12 @@ import { and, eq, ne } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import type { SiteRole } from "@/server/db/schema";
 import { env } from "@/server/env";
-import { githubTokenFor, mockEnabled } from "@/server/github";
+import {
+  forgetGitHubToken,
+  githubCredentialFor,
+  githubReauthError,
+  mockEnabled,
+} from "@/server/github";
 import { HttpError, type Actor } from "@/server/http";
 
 export interface GitHubPerson {
@@ -68,11 +73,12 @@ function retryAfterSeconds(response: Response): number | null {
 }
 
 async function githubGet(actor: Actor, pathAndQuery: string): Promise<Response> {
-  const token = await githubTokenFor(actor.id);
+  const credential = await githubCredentialFor(actor.id);
+  let response: Response;
   try {
-    return await fetch(`${env().GITHUB_API_URL}${pathAndQuery}`, {
+    response = await fetch(`${env().GITHUB_API_URL}${pathAndQuery}`, {
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${credential.token}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "promo-film-studio",
@@ -82,6 +88,12 @@ async function githubGet(actor: Actor, pathAndQuery: string): Promise<Response> 
   } catch {
     throw new HttpError(502, "GitHub isn't answering right now. Try again.");
   }
+  if (response.status === 401) {
+    await response.body?.cancel();
+    await forgetGitHubToken(actor.id, credential);
+    throw githubReauthError();
+  }
+  return response;
 }
 
 function checkCooldown(actor: Actor) {

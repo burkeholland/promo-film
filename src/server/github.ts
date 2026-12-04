@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { Octokit } from "@octokit/rest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { unseal } from "@/server/crypto";
 import { env } from "@/server/env";
@@ -26,24 +26,95 @@ export interface GitHubRevision {
 export const MOCK_ROOT = path.join(process.cwd(), "testdata", "mock-repo");
 export const mockEnabled = () => process.env.GITHUB_MOCK === "1";
 
-/** The GitHub token used for a user's repository reads. */
-export async function githubTokenFor(userId: string): Promise<string> {
+/** Error code clients can match to send the person back through GitHub sign-in. */
+export const GITHUB_REAUTH = "github_reauth";
+
+/**
+ * GitHub no longer accepts the saved sign-in (revoked, or never saved). 409 rather than 401 so
+ * API clients don't mistake it for a bad Promo Studio key.
+ */
+export function githubReauthError(whose: "self" | "owner" = "self") {
+  return new HttpError(
+    409,
+    whose === "self"
+      ? "Your GitHub sign-in has expired. Sign out of Promo Studio and sign in with GitHub again."
+      : "The project owner's GitHub sign-in has expired. They need to sign out of Promo Studio and sign in again.",
+    { code: GITHUB_REAUTH },
+  );
+}
+
+export interface GitHubCredential {
+  token: string;
+  /** The stored sealed value, so a rejected token can be cleared without racing a new sign-in. */
+  sealed: string | null;
+}
+
+export async function githubCredentialFor(
+  userId: string,
+  whose: "self" | "owner" = "self",
+): Promise<GitHubCredential> {
   const db = await getDb();
   const [user] = await db
     .select({ token: schema.users.githubToken })
     .from(schema.users)
     .where(eq(schema.users.id, userId))
     .limit(1);
-  if (user?.token) return unseal(user.token);
+  if (user?.token) return { token: unseal(user.token), sealed: user.token };
   // A shared server token is a local/test convenience only; production reads use the user's grant.
-  if (process.env.GITHUB_TOKEN && env().NODE_ENV !== "production") return process.env.GITHUB_TOKEN;
-  if (mockEnabled()) return "mock";
-  throw new HttpError(409, "Connect this account with GitHub again to access the repository");
+  if (process.env.GITHUB_TOKEN && env().NODE_ENV !== "production") {
+    return { token: process.env.GITHUB_TOKEN, sealed: null };
+  }
+  if (mockEnabled()) return { token: "mock", sealed: null };
+  throw githubReauthError(whose);
 }
 
-async function octokitFor(userId: string): Promise<Octokit> {
-  return new Octokit({ auth: await githubTokenFor(userId), baseUrl: env().GITHUB_API_URL });
+/** The GitHub token used for a user's repository reads. */
+export async function githubTokenFor(userId: string): Promise<string> {
+  return (await githubCredentialFor(userId)).token;
 }
+
+/** Whether this user has a GitHub sign-in the studio can use. */
+export async function hasGitHubToken(userId: string): Promise<boolean> {
+  if (mockEnabled()) return true;
+  const db = await getDb();
+  const [user] = await db
+    .select({ token: schema.users.githubToken })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .limit(1);
+  return Boolean(user?.token);
+}
+
+/**
+ * GitHub answered 401 Bad credentials, so the saved token is dead (revoked by the person, or
+ * pushed out by GitHub's per-app token limit). Forget it so the UI can ask for a new sign-in,
+ * but only if it is still the same token we tried.
+ */
+export async function forgetGitHubToken(userId: string, credential: GitHubCredential) {
+  if (!credential.sealed) return;
+  const db = await getDb();
+  await db
+    .update(schema.users)
+    .set({ githubToken: null })
+    .where(and(eq(schema.users.id, userId), eq(schema.users.githubToken, credential.sealed)));
+  console.warn(`[github] stored token for user ${userId} was rejected; asking them to sign in again`);
+}
+
+async function octokitFor(userId: string, whose: "self" | "owner" = "self"): Promise<Octokit> {
+  const credential = await githubCredentialFor(userId, whose);
+  const client = new Octokit({ auth: credential.token, baseUrl: env().GITHUB_API_URL });
+  client.hook.error("request", async (error) => {
+    if ((error as { status?: number }).status === 401) {
+      await forgetGitHubToken(userId, credential);
+      throw githubReauthError(whose);
+    }
+    throw error;
+  });
+  return client;
+}
+
+const isReauth = (error: unknown) =>
+  error instanceof HttpError && error.details?.code === GITHUB_REAUTH;
 
 export async function getRepository(
   actor: Actor,
@@ -72,7 +143,7 @@ export async function getRepository(
     };
   } catch (error) {
     const status = (error as { status?: number }).status;
-    if (status === 401 || status === 403 || status === 404) {
+    if (status === 403 || status === 404) {
       throw new HttpError(404, "Repository not found or not accessible");
     }
     throw error;
@@ -110,7 +181,7 @@ export async function branchRevision(
     };
   } catch (error) {
     const status = (error as { status?: number }).status;
-    if (status === 401 || status === 403 || status === 404) {
+    if (status === 403 || status === 404) {
       throw new HttpError(404, "Repository branch not found or not accessible");
     }
     throw error;
@@ -189,7 +260,8 @@ export async function commitRevision(
       author: data.commit.author?.name ?? data.author?.login ?? null,
       committedAt: data.commit.author?.date ? new Date(data.commit.author.date) : null,
     };
-  } catch {
+  } catch (error) {
+    if (isReauth(error)) throw error;
     return null;
   }
 }
@@ -227,7 +299,8 @@ export async function changedPaths(
     return files.flatMap((file) =>
       file.previous_filename ? [file.filename, file.previous_filename] : [file.filename],
     );
-  } catch {
+  } catch (error) {
+    if (isReauth(error)) throw error;
     return null;
   }
 }
@@ -244,7 +317,8 @@ export async function commitExists(
   try {
     await client.repos.getCommit({ owner: project.repoOwner, repo: project.repoName, ref: sha });
     return true;
-  } catch {
+  } catch (error) {
+    if (isReauth(error)) throw error;
     return false;
   }
 }

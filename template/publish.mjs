@@ -191,6 +191,7 @@ async function api(method, path, { json, body, headers = {}, retry = true } = {}
     return api(method, path, { json, body, headers, retry: false });
   }
   const data = await response.json().catch(() => ({}));
+  if (data.code === 'github_reauth') fail(`${data.error} Open ${auth.studio}, sign out, sign in with GitHub, then run this again.`);
   if (!response.ok) fail(`${method} ${path}: ${data.error || response.statusText} (${response.status})`);
   return data;
 }

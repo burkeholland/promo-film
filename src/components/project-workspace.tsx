@@ -204,7 +204,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const [view, setView] = useState<"feed" | "inbox">("feed");
   const [filter, setFilter] = useState<Filter>("ready");
   const [dialog, setDialog] = useState<"people" | "versions" | null>(null);
-  const [captionsOn, setCaptionsOn] = useState(true);
+  const [captionsOn, setCaptionsOn] = useState(false);
   const playerRef = useRef<HTMLDivElement>(null);
   const [openNoteId, setOpenNoteId] = useState("");
   const [sendBackOpen, setSendBackOpen] = useState(false);
