@@ -1210,15 +1210,33 @@ details.disclosure[open] summary {
   min-width: 300px;
 }
 
+.cut-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius);
+}
+
+.cut-row.on {
+  background: var(--accent-soft);
+}
+
 .cut-item {
   height: auto;
   min-height: 52px;
+  flex: 1;
+  min-width: 0;
   gap: 12px;
   padding: 8px 10px;
 }
 
-.cut-item.on {
-  background: var(--accent-soft);
+.cut-download {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  justify-content: center;
+  padding: 0;
+  color: var(--ink-3);
 }
 
 .cut-thumb {
@@ -1526,8 +1544,36 @@ details.disclosure[open] summary {
   backdrop-filter: blur(6px);
 }
 
-.stage-back {
+.stage-tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  line-height: 34px;
+}
+
+.stage-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
   margin-left: auto;
+}
+
+.stage-back {
+  gap: 6px;
+}
+
+@media (max-width: 600px) {
+  .stage-label {
+    display: none;
+  }
+
+  .stage-back {
+    width: 34px;
+    justify-content: center;
+    padding: 0;
+  }
 }
 
 .stage-back:hover:not(:disabled) {

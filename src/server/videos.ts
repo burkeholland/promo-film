@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { HttpError, requireRevision, type Actor } from "@/server/http";
 import { appendEvent } from "@/server/events";
@@ -243,6 +243,41 @@ function publicCut(cut: {
     size: cut.size,
     url: `/api/cuts/${cut.id}`,
   };
+}
+
+/** "Code Mode: Launch!" and 3 become "code-mode-launch-v3". */
+export function cutFileBase(title: string, version: number): string {
+  const slug = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/, "");
+  return `${slug || "promo"}-v${version}`;
+}
+
+/** The file name a download gets: the project title and the cut's number, oldest first. */
+export async function cutDownloadBase(cut: { id: string; projectId: string; createdAt: Date }) {
+  const db = await getDb();
+  const [project] = await db
+    .select({ title: schema.projects.title })
+    .from(schema.projects)
+    .where(eq(schema.projects.id, cut.projectId))
+    .limit(1);
+  // Compare in SQL: a JS Date drops Postgres's microseconds, so the cut would miss itself.
+  const vc = schema.videoCuts;
+  const [{ count }] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(vc)
+    .where(
+      and(
+        eq(vc.projectId, cut.projectId),
+        sql`(${vc.createdAt}, ${vc.id}) <= (select self.created_at, self.id from ${vc} as self where self.id = ${cut.id})`,
+      ),
+    );
+  return cutFileBase(project?.title ?? "", Math.max(1, Number(count)));
 }
 
 export async function getVideoCut(cutId: string) {

@@ -610,8 +610,18 @@ test("the owner renders an MP4 on the server and gets its captions", async ({ br
     page.waitForEvent("download"),
     page.getByRole("link", { name: "Captions" }).click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(/\.srt$/);
+  expect(download.suggestedFilename()).toMatch(/-v1\.srt$/);
   expect(readFileSync(await download.path(), "utf8")).toContain("Review fixture");
+  const [mp4] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "Download", exact: true }).click(),
+  ]);
+  expect(mp4.suggestedFilename()).toMatch(/-v1\.mp4$/);
+  expect(readFileSync(await mp4.path()).subarray(4, 8).toString()).toBe("ftyp");
+
+  await page.getByRole("button", { name: /^MP4 v1/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Download v1" })).toHaveAttribute("href", /download=1/);
+  await page.keyboard.press("Escape");
   await expectAccessible(page, "rendered cut");
 
   await owner.context.close();
