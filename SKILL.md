@@ -274,6 +274,7 @@ the lines the films show on screen.
 | "As a GIF" | `ffmpeg -i clip.mp4 -vf "fps=15,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" out.gif` |
 | "Hide this" / "that is internal" | Remove it in the kit module, not the scene, so it is gone everywhere. |
 | "I say the old name. Fix it in my voice." | Find the new words in any take they gave you and lay them in: [references/audio.md](references/audio.md), `examples/local-models/audio/voicepatch.py`. Keep the whole word before, start the new words where the old ones started, leave the leftover silence out in the edit, move the cues that named the old words. |
+| "Add this line in my voice" (no take has the words) / "the new lines sound generic" | Only on a machine that runs the local voice model (README). Clone from 15-20 s of the same take, 7 takes a line, score, splice: `tools/voice_clone.py`, `voice_score.py`, `voice_splice.py` ([references/audio.md](references/audio.md), "Making new lines"). Name every cloned moment for the person to listen to. |
 | "That pause is too long" / "awkward" | `python tools/wave.py <recording> <from> <to>` gives the pause in seconds. Compare it with the same speaker's pauses nearby (a comma is about 0.3 s, a sentence about 0.5 s) and leave the difference out in the edit. |
 | "A word is cut off" | A cut or splice landed inside it. Look at the spectrogram around it (`wave.py`, a 1 s stretch), find the word's real end, move the cut. Check the other places the same splice was used. |
 | "I re-cut it / reworded a line, here is my file" | `python tools/align.py <take> <their file>` shows what they removed or replaced. Use their sound on the take's timeline, leave the removed stretch out in the edit, re-time the one scene under the new words ([references/audio.md](references/audio.md), `examples/local-models/audio/v6audio.py`). |
@@ -303,6 +304,7 @@ the lines the films show on screen.
 | `node tools/said.mjs "words"` | Where a phrase is said | instant |
 | `python tools/wave.py FILE FROM TO` | Where sound starts and stops, each pause in seconds, and a waveform and spectrogram picture | seconds |
 | `python tools/align.py TAKE RECUT` | Which stretches of someone's re-cut are the take, and what was removed, to the frame | ~10 s |
+| `python tools/voice_clone.py takes ...`, `voice_score.py`, `voice_splice.py PLAN` | New lines in the speaker's voice, scored and spliced into the take. Optional: needs the local voice model (README) | minutes |
 | `node captions.mjs` | SRT captions through the edit, from the words on screen when there is no voice | instant |
 
 ## References

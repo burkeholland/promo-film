@@ -709,13 +709,18 @@ function advance(now) {
     if (video.currentTime !== E.ctValue) { E.ctValue = video.currentTime; E.ctChangedAt = now; }
     const frozen = !video.paused && now - E.ctChangedAt > 500;
     // The sound only drives this part while it is inside the part's stretch of the recording. A
-    // trimmed pause shorter than the drift allowance would otherwise map the sound back into the
-    // part before and bounce the playhead across the cut.
-    const inPart = video.currentTime >= segment.from - 1 / 120;
+    // trimmed pause shorter than the drift allowance would otherwise leave the sound in the part
+    // before (or run it on past this part's end) and bounce the playhead across the cut.
+    const inPart = video.currentTime >= segment.from - 1 / FPS && video.currentTime < segment.to + 1 / FPS;
     if (audioReady() && !frozen && inPart && Math.abs(drift) <= .25) {
       E.waitSince = 0;
       const heard = segment.start + segment.lead + (video.currentTime - segment.from);
-      next = heard >= before - 1 / FPS ? Math.max(before, heard) : heard;
+      // The sound's currentTime moves in uneven audio-buffer steps (10-20 ms), so copying it
+      // makes anything that moves judder ("the words are jittery"). Run on the frame clock and
+      // pull a little toward the sound each frame; jump only when far off.
+      const even = before + dt * S.rate;
+      const off = heard - even;
+      next = Math.abs(off) > .08 ? heard : Math.max(before, even + off * .06);
       // Crossing into a part that starts elsewhere in the recording moves the sound there now.
       const ahead = segmentAt(next);
       if (ahead !== segment) {

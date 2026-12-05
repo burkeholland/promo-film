@@ -67,6 +67,45 @@ change the constants at the top.
 8. **Clean up once.** If the recording is to go through a cleanup tool, do it after the splice,
    so the phrase and the take get the same treatment.
 
+## Making new lines in the speaker's voice
+
+"Add a sentence" or "say it differently" when no take has the words. A local voice model can
+clone the speaker, but only on a machine that can run it (README, "Local voice model"). Ask
+before using it, and always tell the person which moments are cloned so they listen to them.
+Prefer the steps above whenever a real take has the words: one or two changed words patched from
+a real take (`voicepatch.py`) beat any clone.
+
+1. **The reference: 15-20 s of the same recording**, not an older or cleaner clip. Same mic, room
+   and energy is what makes the clone match at the seam. One continuous stretch of steady talking,
+   cut on silence (`wave.py`), with its exact words. A clip from another recording sounded
+   generic, and one joined from four short pieces lost to one continuous stretch.
+2. **Write whole sentences** in `assets/voice/lines.json` (`{"intro": "..."}`), including the words
+   around the new part, so the pitch rises and falls the way the speaker's would. Only the new
+   words are kept.
+3. **Make 7 takes a line**: `python tools/voice_clone.py takes --ref <take> --span FROM-TO
+   --ref-text "..."`. Five use steady sampling (temperature .6, top_k 30, top_p .85, repetition
+   penalty 1.05, subtalker temperature .7 / top_k 30 / top_p .85, fixed seeds) and two use the
+   model's own (temperature .9, top_k 50, top_p 1). The model's own sampling makes pitch and
+   timing wobble ("jittery") more often, but it also won 5 of 7 lines once scored: make both.
+   Then `voice_clone.py similarity --ref <take> --keep <stretches the video keeps>`.
+4. **Score, then pick**, with the Whisper Python: `python tools/voice_score.py measure --real
+   <take> --keep ...`, then `voice_score.py pick`. The order: Whisper must hear every word
+   (WER 0), then fewest pitch jumps, pitch level and movement closest to the real voice, tone,
+   pace, speaker similarity. `best.json` has the winner per line. Look at the winners'
+   spectrograms (`wave.py`) for warble before using them.
+5. **Splice**: write the plan (`voice_splice.py` has its shape) and run `python
+   tools/voice_splice.py assets/voice/plan.json`. Every cut is on silence between whole words.
+   Each clone is EQ'd to the take in octave bands (zero phase), set to the take's speech level,
+   resampled to 48 kHz, has the take's room tone looped under it, and its tail fades 15 ms; every
+   seam is a 30 ms equal-power crossfade. Pauses are room tone, as long as the speaker's own
+   (Rhythm, below). The "room" stretch must be steady background, not a word's tail: the tool
+   warns when it is not.
+6. **Move the edit.** The splice prints where each piece starts in the new file and its frame.
+   Point `RECORDING` at the new file and run `transcribe.py`: parts and cues that name words
+   follow. A fixed time shifts by exactly as much as the pieces before it grew or shrank.
+7. **Tell the person** each cloned stretch, with its time in the cut, and that the voice is a
+   clone there.
+
 ## Rhythm: how long a pause should be
 
 Measure the speaker's own pauses with `wave.py` over a nearby sentence and match them. From one
