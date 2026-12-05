@@ -26,6 +26,7 @@ ENV PROGRAMFILES=/opt/edge \
     PROMO_FILM_BROWSER=/opt/edge/Microsoft/Edge/Application/msedge.exe \
     NODE_ENV=production
 WORKDIR /app
+COPY deploy/render-fonts.conf /etc/fonts/conf.d/49-promo-film.conf
 COPY worker/render.mjs ./worker/render.mjs
 USER node
 CMD ["node", "worker/render.mjs"]

@@ -95,11 +95,12 @@ the next one can start.
 
 - **The machine** is a manually triggered Container Apps job built from the Dockerfile's
   `render` stage (`az acr build --target render`): Node 22, Chromium, ffmpeg and fontconfig.
-  Give it 4 vCPU, 8 GiB, a replica timeout of 7200 seconds and no retries, and its own identity
+  Give it 4 vCPU, 8 GiB, a replica timeout of 14400 seconds and no retries, and its own identity
   with AcrPull only, used only to pull the image (identity lifecycle `None`, so the container
   can't get tokens for it). Studio's identity needs **Container Apps Jobs Operator** on the job.
   Set `PROMO_RENDER_RUNNER=aca` and `PROMO_RENDER_JOB_ID` to the job's resource ID.
-  `PROMO_RENDER_WORKERS` sets how many scenes render at once.
+  `PROMO_RENDER_WORKERS` sets how many browsers render each scene. At 4 vCPU a render takes about
+  half a minute per second of video, so a two-minute film takes about an hour.
 - **The machine runs repository code**, so it gets no app secrets: Studio passes it a one-time
   token that can only fetch that commit's files and fonts and report that render. The project's
   scripts can read that token, so it's limited to the one render and cleared when it ends. It's
@@ -108,7 +109,8 @@ the next one can start.
 - **Fonts.** The kit is measured against Windows fonts, which can't go in this public repository
   or the image. Put them in a private blob container and set `PROMO_FONTS_CONTAINER_URL`;
   Studio's identity needs Storage Blob Data Reader on it. The machine installs them at the start
-  of each render.
+  of each render, and `deploy/render-fonts.conf` makes symbols fall back to Segoe UI Symbol and
+  Emoji before the Linux fonts, as Edge does on Windows.
 - `PROMO_RENDER_RUNNER=local` runs renders on the Studio machine itself, for development only:
   repository code there could read the app's secrets, so production treats it as `off`. It's
   the default outside production; `off`, the production default, hides the Render item.
