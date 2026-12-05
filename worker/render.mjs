@@ -116,6 +116,7 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
   };
 
   const run = (cwd, args, onLine = () => {}) => new Promise((done, fail) => {
+    if (cancelled) return fail(new Error('Stopped'));
     const env = { ...process.env };
     for (const name of ['RENDER_TOKEN', 'RENDER_ID', 'STUDIO_URL', 'IDENTITY_HEADER', 'IDENTITY_ENDPOINT', 'IDENTITY_SERVER_THUMBPRINT', 'MSI_ENDPOINT', 'MSI_SECRET']) delete env[name];
     // Its own process group, so a cancel also stops the browsers and ffmpeg it starts.
@@ -207,7 +208,8 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
 
   const heartbeat = setInterval(() => progress(last.stage, last.progress, true), 30_000);
   // Scripts run in their own process groups, so pass a stop signal on to them.
-  const onSignal = () => { cancel('The render machine was stopped.'); process.exitCode = 1; };
+  let signalled = false;
+  const onSignal = () => { signalled = true; cancel('The render machine was stopped.'); process.exitCode = 1; };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
   const work = await mkdtemp(join(tmpdir(), 'promo-render-'));
@@ -270,6 +272,14 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
     note(`\n${error.stack || error.message}\n`);
     if (!cancelled) {
       await call({ action: 'fail', error: error.message || 'The render failed', log }).catch(() => {});
+    } else if (signalled) {
+      // Studio didn't stop it, so tell it now. One quick try fits inside the stop grace period.
+      await fetch(api, {
+        method: 'POST',
+        headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'fail', error: 'The render machine was stopped', log }),
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => {});
     }
     throw error;
   } finally {
