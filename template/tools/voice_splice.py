@@ -109,9 +109,13 @@ def bed(seconds: float, tone: np.ndarray) -> np.ndarray:
 
 def check_room(tone: np.ndarray) -> None:
     n = SR // 20
+    if len(tone) < .4 * SR:
+        print(f'warning: "room" is only {len(tone) / SR:.2f} s. Pick 0.4 s or more of even background noise.')
+        if len(tone) < n:
+            raise SystemExit('"room" must be at least 0.05 s of background noise.')
     f = tone[: len(tone) // n * n].reshape(-1, n)
     db = 10 * np.log10((f ** 2).mean(1) + 1e-15)
-    if len(tone) < .4 * SR or db.min() < -110 or db.max() - db.min() > 10:
+    if db.min() < -110 or db.max() - db.min() > 10:
         print(f'warning: "room" is not steady background ({db.min():.0f} to {db.max():.0f} dB in 50 ms steps). '
               'Pick 0.4 s or more of even noise with tools/wave.py, not the tail of a word or digital silence.')
 
