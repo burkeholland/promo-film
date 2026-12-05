@@ -79,7 +79,56 @@ The final render takes about 3x the film's length, and only for scenes that chan
 
 The agent can't hear, so it checks sound by transcript and waveform and tells you which moments to
 listen to. Replacing a word in your voice uses a take where you said it
-([references/audio.md](references/audio.md)). A local voice model isn't part of this repo yet.
+([references/audio.md](references/audio.md)). New lines that no take has can be made with a local
+voice model, below.
+
+### Local voice model (optional)
+
+Only for a machine powerful enough to run it. Without one, skip this: everything else works, and
+new lines get re-recorded instead.
+
+`template/tools/voice_clone.py` clones the speaker with
+[Qwen3-TTS 1.7B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base), `voice_score.py`
+picks the best of several takes, and `voice_splice.py` lays them into the recording so they sound
+like the same take. The steps and settings are in [references/audio.md](references/audio.md),
+"Making new lines in the speaker's voice".
+
+**What it needs.** An NVIDIA GPU with CUDA. The weights are about 4 GB in bf16, so plan on a card
+with 8 GB of VRAM or more; that figure is an estimate, not tested. It has only been run on an
+NVIDIA RTX Spark (Windows on Arm, Blackwell GPU with about 110 GB of shared memory). It has not
+been tried on a CPU or a Mac.
+
+**Install.** In its own Python, apart from the Whisper one:
+
+```
+pip install torch     # a CUDA build for your card: pytorch.org lists the command
+pip install qwen-tts librosa soundfile
+huggingface-cli download Qwen/Qwen3-TTS-12Hz-1.7B-Base --local-dir D:\models\Qwen3-TTS-12Hz-1.7B-Base
+```
+
+On Windows on Arm, PyTorch and qwen-tts have no official wheels; a community portable pack
+(Python, CUDA PyTorch and qwen-tts together) is what it ran on. Point the tools at the local
+weights with a settings file, `{"model": "D:/models/Qwen3-TTS-12Hz-1.7B-Base"}`, and keep them
+offline:
+
+```
+set HF_HUB_OFFLINE=1
+set TRANSFORMERS_OFFLINE=1
+```
+
+**Run**, from the project folder (`TTS` is the voice model's Python, `WHISPER` the one
+`transcribe.py` uses):
+
+```
+TTS     tools/voice_clone.py takes --ref assets/video/take.m4a --span 55.4-75.0 --ref-text "..." --settings voice.json
+TTS     tools/voice_clone.py similarity --ref assets/video/take.m4a --keep 0-11.2,32.2-75 --settings voice.json
+WHISPER tools/voice_score.py measure --real assets/video/take.m4a --keep 0-11.2,32.2-75
+WHISPER tools/voice_score.py pick
+WHISPER tools/voice_splice.py assets/voice/plan.json
+```
+
+Cloning someone's voice needs their consent. Keep the reference, the takes and the weights out of
+any public repo.
 
 ## 2. Promo Studio, locally
 
