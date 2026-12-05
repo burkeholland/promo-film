@@ -54,7 +54,7 @@ its own render code in frames, one per state. `examples/web-frontend-kit/` is th
 | `graphics.mjs` | A dark GitHub board for title cards and charts: Mona Sans, grain, glow, SVG helpers, `arrive()` |
 | `card.mjs` | Title and end cards from data: `card(name, { blocks })` is the whole scene (see `references/scenes.md`). Blocks are `{ app }`, `{ words }`, `{ setting }` and `{ automation }` (an automation as a card that shows running, then what it did); any block takes `move: { at, dy, dur }` to slide down or up from `at`. |
 | `slide.mjs` | A slide set like a title card: the app's loading dots over a line or two, on from the first frame. `export default slide('name', ['First line', 'second line'], { seed, lead })` is the whole scene, and the SRT gets the lines as one. Needs `mesh-dots.mjs`. |
-| `film.css` | Every class the builders use |
+| `film.css` | Every class the builders use. Fonts follow the app: Segoe UI for text, Monaspace Neon (bundled, as the app ships it) for code in tool rows and Settings, Consolas for code in chat replies and the ask card, and Cascadia Mono in the terminal. |
 | `assets/` | Wallpaper, app icon, avatar, provider logos, fonts, and Lucide icons in `icons/`. Name any Lucide icon and it is downloaded the first time it is asked for (or ahead of time: `node tools/icons.mjs NAME ...`). |
 
 ## Builders

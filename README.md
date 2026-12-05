@@ -164,4 +164,6 @@ deploy/                   hosting notes
 - `template/film/assets/wallpaper.jpg` and `template/assets/sounds/notify.wav` are a Windows
   wallpaper and notification sound, and `app-icon.png` and the provider logos belong to their
   owners. Replace them or confirm they can be shared.
+- `template/film/assets/fonts/monaspace-neon/` is Monaspace Neon by GitHub, under the SIL Open
+  Font License (its `LICENSE` file is next to the fonts).
 - There is no license file yet.
