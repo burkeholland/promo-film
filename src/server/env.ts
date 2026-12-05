@@ -38,6 +38,13 @@ const developmentEnv = z.object({
   PROMO_REPO_DISK_CACHE_MB: z.coerce.number().int().min(0).max(65_536).default(512),
   PROMO_REPO_DISK_CACHE_DIR: z.string().optional(),
   PROMO_REVISION_POLL_SECONDS: z.coerce.number().int().min(0).max(86_400).default(60),
+  /** Where server renders run: off, a child process here (local), or an Azure Container Apps Job (aca). */
+  PROMO_RENDER_RUNNER: z.enum(["off", "local", "aca"]).optional(),
+  /** ARM resource ID of the render job, for the aca runner. */
+  PROMO_RENDER_JOB_ID: z.string().optional(),
+  PROMO_RENDER_WORKERS: z.coerce.number().int().min(1).max(16).optional(),
+  /** Private blob container holding fonts the render machine needs but the repo can't ship. */
+  PROMO_FONTS_CONTAINER_URL: z.string().optional(),
 });
 
 export type AppEnv = z.infer<typeof developmentEnv>;
@@ -69,6 +76,10 @@ export function env(): AppEnv {
     PROMO_REPO_DISK_CACHE_MB: process.env.PROMO_REPO_DISK_CACHE_MB,
     PROMO_REPO_DISK_CACHE_DIR: process.env.PROMO_REPO_DISK_CACHE_DIR,
     PROMO_REVISION_POLL_SECONDS: process.env.PROMO_REVISION_POLL_SECONDS,
+    PROMO_RENDER_RUNNER: process.env.PROMO_RENDER_RUNNER,
+    PROMO_RENDER_JOB_ID: process.env.PROMO_RENDER_JOB_ID,
+    PROMO_RENDER_WORKERS: process.env.PROMO_RENDER_WORKERS,
+    PROMO_FONTS_CONTAINER_URL: process.env.PROMO_FONTS_CONTAINER_URL,
   });
   if (cached && cacheKey === key) return cached;
   const parsed = developmentEnv.safeParse(process.env);
@@ -123,4 +134,14 @@ export function assertProductionEnvironment(environment: AppEnv = env()): void {
 
 export function devAuthEnabled(environment: AppEnv = env()): boolean {
   return environment.NODE_ENV !== "production" && environment.PROMO_DEV_AUTH === "1";
+}
+
+/** Production renders only when a runner is set up; development renders here by default. */
+export function renderRunner(environment: AppEnv = env()): "off" | "local" | "aca" {
+  const runner =
+    environment.PROMO_RENDER_RUNNER ?? (environment.NODE_ENV === "production" ? "off" : "local");
+  if (runner === "aca" && !environment.PROMO_RENDER_JOB_ID) return "off";
+  // A local render runs repository code next to the app, where it could read the app's secrets.
+  if (runner === "local" && environment.NODE_ENV === "production") return "off";
+  return runner;
 }

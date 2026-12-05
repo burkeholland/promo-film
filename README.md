@@ -175,7 +175,9 @@ node publish.mjs --milestone    # also upload build/<name>.mp4 as a version
 ```
 
 GitHub holds every source file, recordings included (Git LFS for files over 95 MB). Studio
-stores only the rendered MP4, which you render locally first. The first run opens Studio in the
+stores only the rendered MP4, which you render locally first, or with **Render MP4** in the
+project's MP4 menu. That renders the version you're looking at on a server and adds it as an
+MP4, with its captions. The first run opens Studio in the
 browser to sign in, and saves the key in `~/.promo-studio/config.json`.
 
 It publishes to https://studio.postrboard.com. To use a local Studio instead:
@@ -205,8 +207,9 @@ deploy/                   hosting notes
 
 - The included kit draws one app (the GitHub Copilot app on Windows 11). Another app needs its
   own kit, measured from its screenshots ([references/kit.md](references/kit.md)).
-- Rendering uses the installed Edge and has only been run on Windows. On another system, point
-  `findEdge()` in `template/lib/edge.mjs` at a Chromium browser.
+- Rendering uses the installed Edge. To use another Chromium browser, set `PROMO_FILM_BROWSER`
+  to its path. The kit is measured against Windows fonts (Segoe UI and friends), so a render on
+  another system needs those fonts installed.
 
 ## Assets and license
 

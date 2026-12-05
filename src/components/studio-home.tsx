@@ -74,7 +74,7 @@ function Home({ user }: { user: User }) {
         {loadError ? (
           <ErrorBanner>Couldn&apos;t load your projects. {loadError}</ErrorBanner>
         ) : projects === null ? (
-          <div className="card-grid" aria-busy="true" aria-label="Loading projects">
+          <div className="card-grid" role="status" aria-busy="true" aria-label="Loading projects">
             {[0, 1, 2].map((index) => (
               <div className="skeleton card" key={index} />
             ))}

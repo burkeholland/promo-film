@@ -85,6 +85,15 @@ type Cut = {
   name: string;
   mime: string;
   size: number;
+  hasCaptions?: boolean;
+};
+type Render = {
+  id: string;
+  state: "queued" | "running" | "done" | "failed";
+  stage: string;
+  progress: number;
+  error: string | null;
+  cutId: string | null;
 };
 type Project = {
   id: string;
@@ -97,6 +106,8 @@ type Project = {
   activeRevisionId: string;
   revisions: Revision[];
   cuts: Cut[];
+  render?: Render | null;
+  renderEnabled?: boolean;
 };
 type Part = { start: number; length: number; scene: string };
 type PreviewState = {
@@ -321,6 +332,18 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     }, 2500);
     return () => clearInterval(timer);
   }, [loadProject, loadReview]);
+
+  // A render finishes on another machine: say so when its state changes under the poll.
+  const lastRender = useRef<Render | null | undefined>(undefined);
+  const renderState = project?.render;
+  useEffect(() => {
+    const before = lastRender.current;
+    lastRender.current = renderState ?? null;
+    if (!before || !renderState || before.id !== renderState.id) return;
+    if (before.state === renderState.state || (before.state !== "queued" && before.state !== "running")) return;
+    if (renderState.state === "done") toast("The MP4 is ready in the MP4 menu");
+    if (renderState.state === "failed") toast(renderState.error ?? "The render failed", "error");
+  }, [renderState, toast]);
 
   useEffect(() => {
     if (!revisionId || project?.kind !== "live") {
@@ -648,6 +671,19 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     }
   }
 
+  async function startRender() {
+    try {
+      await api(`/api/projects/${projectId}/renders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revisionId }),
+      });
+      await loadProject();
+    } catch (reason) {
+      toast(message(reason), "error");
+    }
+  }
+
   async function uploadFile(file: File) {
     if (!revisionId) return;
     setUpload({ name: file.name, progress: 0 });
@@ -843,6 +879,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
     ? previewError || (state.error ? readableError(state.error) : "")
     : "";
   const reviewing = live || !!playingCut;
+  const rendering = project.render?.state === "queued" || project.render?.state === "running";
   const pinnable = (notes ?? []).filter((note) => note.status !== "done");
   const watching = watchingText(others);
 
@@ -873,9 +910,18 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
               setCutId(cut.id);
             }}
             onUpload={() => fileRef.current?.click()}
+            rendering={rendering}
+            onRender={
+              project.renderEnabled && myRole !== "viewer" ? () => void startRender() : undefined
+            }
           />
         </div>
         <div className="ws-people">
+          {rendering && project.render ? (
+            <span className="upload-status" role="status" title={project.render.stage}>
+              Rendering MP4 · {Math.round(project.render.progress * 100)}%
+            </span>
+          ) : null}
           {upload ? (
             <span className="upload-status" role="status">
               Uploading {upload.name} · {Math.round(upload.progress * 100)}%
@@ -1025,6 +1071,15 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                   {shownCut ? (
                     <div className="stage-top">
                       <span className="stage-tag">{shownCut.name}</span>
+                      {shownCut.hasCaptions ? (
+                        <a
+                          className="btn btn-sm stage-back"
+                          href={`/api/cuts/${shownCut.id}/captions`}
+                          download
+                        >
+                          <Captions aria-hidden="true" /> Captions
+                        </a>
+                      ) : null}
                       {project.kind === "live" ? (
                         <button
                           className="btn btn-sm stage-back"
@@ -1561,12 +1616,16 @@ function CutsMenu({
   playingId,
   onPlay,
   onUpload,
+  onRender,
+  rendering,
 }: {
   cuts: Cut[];
   revisions: Revision[];
   playingId?: string;
   onPlay: (cut: Cut) => void;
   onUpload: () => void;
+  onRender?: () => void;
+  rendering: boolean;
 }) {
   const { open, setOpen, wrap, button, menuId } = useMenu();
   return (
@@ -1612,6 +1671,19 @@ function CutsMenu({
             );
           })}
           {cuts.length ? null : <p className="menu-empty">No MP4s yet.</p>}
+          {onRender ? (
+            <button
+              className="menu-item"
+              role="menuitem"
+              disabled={rendering}
+              onClick={() => {
+                setOpen(false);
+                onRender();
+              }}
+            >
+              <FilmIcon aria-hidden="true" /> {rendering ? "Rendering…" : "Render MP4"}
+            </button>
+          ) : null}
           <button
             className="menu-item"
             role="menuitem"

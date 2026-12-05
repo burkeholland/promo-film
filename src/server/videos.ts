@@ -52,7 +52,7 @@ function validMp4(bytes: Uint8Array): boolean {
 
 export async function beginVideoUpload(
   projectId: string,
-  actor: Actor,
+  actor: Pick<Actor, "id">,
   input: { revisionId: string | null; name: string; mime: string; size: number },
 ): Promise<StartedVideoUpload> {
   if (input.mime.split(";")[0].trim().toLowerCase() !== "video/mp4") {

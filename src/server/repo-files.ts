@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createWriteStream, rmSync } from "node:fs";
-import { mkdir, open as openFile, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, open as openFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -15,6 +15,7 @@ import {
   mockEnabled,
   MOCK_ROOT,
   normalizePreviewPath,
+  normalizeRepoPath,
 } from "@/server/github";
 import { HttpError } from "@/server/http";
 
@@ -429,6 +430,70 @@ function lfsSource(
 }
 
 /**
+ * Every file in the project's folder at a commit, relative to that folder. The build folder is
+ * left out: it is made by rendering, never read by it.
+ */
+export async function listRepoFiles(
+  project: PreviewProject,
+  sha: string,
+): Promise<Array<{ path: string; size: number }>> {
+  const folder = project.repoPath.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+  const keep = (file: string) => !file.startsWith("build/") && !file.split("/").includes(".git");
+  if (mockEnabled()) {
+    const found = new Map<string, number>();
+    for (const root of [MOCK_ROOT, path.join(MOCK_ROOT, "..", "mock-revisions", sha)]) {
+      const base = path.join(root, folder);
+      if (base !== path.resolve(root) && !isInside(root, base)) continue;
+      const entries = await readdir(base, { recursive: true, withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const full = path.join(entry.parentPath, entry.name);
+        const relative = path.relative(base, full).replaceAll("\\", "/");
+        if (keep(relative)) found.set(relative, (await stat(full)).size);
+      }
+    }
+    return [...found].map(([file, size]) => ({ path: file, size })).sort((a, b) => a.path.localeCompare(b.path));
+  }
+  if (!project.repoOwner || !project.repoName) throw new HttpError(404, "Repository not linked");
+  const credential = await githubCredentialFor(project.ownerId, "owner");
+  const tree = folder ? `${sha}:${encodePath(folder)}` : sha;
+  let response: Response;
+  try {
+    response = await fetch(
+      `${env().GITHUB_API_URL}/repos/${encodeURIComponent(project.repoOwner)}/${encodeURIComponent(project.repoName)}/git/trees/${tree}?recursive=1`,
+      {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${credential.token}`,
+          "User-Agent": "promo-film-studio",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+        signal: AbortSignal.timeout(60_000),
+      },
+    );
+  } catch {
+    throw new HttpError(502, "GitHub is unavailable");
+  }
+  if (response.status === 401) {
+    await response.body?.cancel();
+    await forgetGitHubToken(project.ownerId, credential);
+    throw githubReauthError("owner");
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new HttpError(response.status === 404 ? 404 : 502, "Couldn't list the project's files");
+  }
+  const body = (await response.json()) as {
+    truncated?: boolean;
+    tree?: Array<{ path: string; type: string; mode: string; size?: number }>;
+  };
+  if (body.truncated) throw new HttpError(422, "The project has too many files to render");
+  return (body.tree ?? [])
+    .filter((item) => item.type === "blob" && item.mode !== "120000" && keep(item.path))
+    .map((item) => ({ path: item.path, size: item.size ?? 0 }));
+}
+
+/**
  * Resolves a preview path at a revision. GitHub is the only store for source files: content
  * comes from Git, and Git LFS pointers resolve to their object.
  */
@@ -436,8 +501,10 @@ export async function readPreviewSource(
   project: PreviewProject,
   revisionSha: string,
   filePath: string,
+  { anyFile = false }: { anyFile?: boolean } = {},
 ): Promise<PreviewSource> {
-  const normalized = normalizePreviewPath(filePath);
+  // Previews reach only the film and its media; a render needs the whole project folder.
+  const normalized = anyFile ? normalizeRepoPath(filePath) : normalizePreviewPath(filePath);
   const fullPath = path.posix.join(project.repoPath.replaceAll("\\", "/"), normalized);
   const mime = mimeFor(fullPath);
   const blob = await gitBlob(project, revisionSha, fullPath);
