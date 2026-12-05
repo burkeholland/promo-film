@@ -148,6 +148,8 @@ export async function loadAssets(extraIcons = [], pictures = []) {
     picture.src = src;
     return picture.decode();
   }));
+  // Faces load only when text first uses them, which can be mid-scene; load the code font now.
+  await Promise.all([...document.fonts].filter(face => face.family.replace(/"/g, '') === 'Monaspace Neon').map(face => face.load()));
   await document.fonts.ready;
 }
 // A Lucide icon, drawn inline so it takes the color of its parent.

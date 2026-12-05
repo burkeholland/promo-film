@@ -1,6 +1,23 @@
 /* GitHub's typeface, for the motion graphics (graphics.mjs). */
 @font-face { font-family: "Mona Sans"; src: url(assets/fonts/MonaSansVF.ttf) format("truetype"); font-weight: 200 900; font-stretch: 75% 125%; font-display: block; }
 @font-face { font-family: "Mona Sans Mono"; src: url(assets/fonts/MonaSansMonoVF.ttf) format("truetype"); font-weight: 200 900; font-display: block; }
+/* Monaspace Neon, the app's --font-mono, set up as the app sets it up (styles/fonts.css): the
+   @fontsource Latin files, then the 1.400 release files for the other characters it draws. */
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/monaspace-neon-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/monaspace-neon-latin-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/monaspace-neon-latin-500-normal.woff2) format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/monaspace-neon-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-style: normal; font-display: block; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/monaspace-neon-latin-700-normal.woff2) format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/MonaspaceNeon-Regular.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: block;
+  unicode-range: U+0129, U+01A0-01A1, U+01AF-01B0, U+0370-03FF, U+0400-04FF, U+1E00-1EFF, U+2190-22FF, U+2500-25FC, U+25FF, U+2700-27FF; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/MonaspaceNeon-Italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: block;
+  unicode-range: U+0129, U+01A0-01A1, U+01AF-01B0, U+0370-03FF, U+0400-04FF, U+1E00-1EFF, U+2190-22FF, U+2500-25FC, U+25FF, U+2700-27FF; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/MonaspaceNeon-Medium.woff2) format("woff2"); font-weight: 500; font-style: normal; font-display: block;
+  unicode-range: U+0129, U+01A0-01A1, U+01AF-01B0, U+0370-03FF, U+0400-04FF, U+1E00-1EFF, U+2190-22FF, U+2500-25FC, U+25FF, U+2700-27FF; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/MonaspaceNeon-SemiBold.woff2) format("woff2"); font-weight: 600; font-style: normal; font-display: block;
+  unicode-range: U+0129, U+01A0-01A1, U+01AF-01B0, U+0370-03FF, U+0400-04FF, U+1E00-1EFF, U+2190-22FF, U+2500-25FC, U+25FF, U+2700-27FF; }
+@font-face { font-family: "Monaspace Neon"; src: url(assets/fonts/monaspace-neon/MonaspaceNeon-Bold.woff2) format("woff2"); font-weight: 700; font-style: normal; font-display: block;
+  unicode-range: U+0129, U+01A0-01A1, U+01AF-01B0, U+0370-03FF, U+0400-04FF, U+1E00-1EFF, U+2190-22FF, U+2500-25FC, U+25FF, U+2700-27FF; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; overflow: hidden; background: #0e1a26; }
@@ -73,7 +90,8 @@ img.logo { position: absolute; display: block; }
 .tt { overflow: hidden; text-overflow: ellipsis; }
 .tt .dot { color: #818b98; margin: 0 8px 0 7.4px; }
 .tt .d { color: #818b98; }
-.tt .code { font: 13.5px Consolas, monospace; color: #818b98; margin-left: 7.2px; }
+/* The app's inline command preview: font-mono at text-code-inline, .9285em of the 13px row. */
+.tt .code { font: .9285em "Monaspace Neon", Consolas, monospace; color: #818b98; margin-left: 7.2px; }
 .tt .effort { color: #818b98; margin-left: 8px; }
 .tt .add { color: #1a7f37; margin-left: 8px; }
 .tt .del { color: #cf222e; margin-left: 8px; }
@@ -89,6 +107,7 @@ img.logo { position: absolute; display: block; }
 .md .li { position: relative; padding-left: 22px; }
 .md .li .n { position: absolute; left: 4px; top: 0; color: #59636e; }
 .md b { font-weight: 600; }
+/* Chat markdown keeps the platform monospace (markdown.css .prose code), Consolas on Windows. */
 .md code { font-family: Consolas, monospace; font-size: 13px; padding: 2px 5px; border-radius: 6px; background: rgba(129, 139, 152, .12); }
 .eyebtn { position: absolute; border-radius: 50%; background: #eaeef2; }
 .send.stop { background: #25292e; }
@@ -259,7 +278,7 @@ img.logo { position: absolute; display: block; }
 .sbox { position: absolute; border-radius: 6px; background: #f6f8fa; }
 .vcard { position: absolute; border-radius: 6px; box-shadow: inset 0 0 0 1px #d8dee4; }
 .vicon { position: absolute; border-radius: 12px; background: #f6f8fa; box-shadow: inset 0 0 0 1px #d8dee4; }
-.mono { font-family: Consolas, monospace; }
+.mono { font-family: "Monaspace Neon", Consolas, monospace; }
 .xlist { position: absolute; display: flex; flex-direction: column; gap: 24px; }
 .xgroup h2 { margin: 0 0 8px; font-size: 13px; line-height: 20px; font-weight: 600; color: #1f2328; }
 .xrows { display: flex; flex-direction: column; gap: 12px; }
@@ -420,7 +439,7 @@ body.board #wallpaper { display: none; }
 .spage p { margin: 2px 0 0; color: #59636e; }
 .spage p.small { font-size: 12px; }
 .spage p.sfiles { margin-top: 8px; }
-.spage code { font: 12px Consolas, monospace; }
+.spage code { font: 12px "Monaspace Neon", Consolas, monospace; }
 .srow { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .srow > div:first-child { flex: 1; min-width: 0; }
 .sflow { position: relative; flex: none; width: 40px; height: 20px; }
