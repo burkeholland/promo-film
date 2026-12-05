@@ -191,16 +191,22 @@ export async function branchRevision(
 const allowedPreviewPath = (filePath: string) =>
   /^(?:film\/.+|lib\/[^/]+\.mjs|assets\/video\/.+|assets\/sounds\/.+)$/.test(filePath);
 
-export function normalizePreviewPath(value: string): string {
+/** A clean path relative to the project folder: no traversal, no empty parts. */
+export function normalizeRepoPath(value: string): string {
   const clean = value.replaceAll("\\", "/").replace(/^\/+/, "");
   if (
     !clean ||
     clean.includes("\0") ||
-    clean.split("/").some((part) => !part || part === "." || part === "..") ||
-    !allowedPreviewPath(clean)
+    clean.split("/").some((part) => !part || part === "." || part === "..")
   ) {
     throw new HttpError(404, "File not found");
   }
+  return clean;
+}
+
+export function normalizePreviewPath(value: string): string {
+  const clean = normalizeRepoPath(value);
+  if (!allowedPreviewPath(clean)) throw new HttpError(404, "File not found");
   return clean;
 }
 

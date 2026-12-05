@@ -19,14 +19,16 @@ export async function until(condition, description, timeout = 20000) {
 
 async function findEdge() {
   const candidates = [
+    process.env.PROMO_FILM_BROWSER,
     join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
     join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-  ];
+    ...(process.platform === 'linux' ? ['/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/chromium-browser'] : []),
+  ].filter(Boolean);
   for (const candidate of candidates) {
     try { await access(candidate); return candidate; }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  throw new Error('Microsoft Edge is required to render the film.');
+  throw new Error('Microsoft Edge is required to render the film. Set PROMO_FILM_BROWSER to use another Chromium browser.');
 }
 
 function connect(url) {

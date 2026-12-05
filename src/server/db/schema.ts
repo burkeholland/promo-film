@@ -269,9 +269,48 @@ export const videoCuts = pgTable(
     mime: text("mime").notNull().default("video/mp4"),
     size: integer("size").notNull(),
     storageKey: text("storage_key").notNull().unique(),
+    /** SubRip captions made alongside a rendered cut. */
+    captions: text("captions"),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (table) => [index("video_cut_project_idx").on(table.projectId, table.createdAt.desc())],
+);
+
+export type RenderState = "queued" | "running" | "done" | "failed";
+
+/** An MP4 made on the server from the project's source at one commit. */
+export const renders = pgTable(
+  "project_render",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    revisionId: text("revision_id").references(() => revisions.id, { onDelete: "set null" }),
+    sha: text("sha").notNull(),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    state: text("state").$type<RenderState>().notNull().default("queued"),
+    stage: text("stage").notNull().default("Waiting for a render machine"),
+    progress: doublePrecision("progress").notNull().default(0),
+    /** HMAC of the one-time token the render machine uses; cleared when the render ends. */
+    tokenHash: text("token_hash"),
+    uploadId: text("upload_id"),
+    cutId: text("cut_id").references(() => videoCuts.id, { onDelete: "set null" }),
+    error: text("error"),
+    log: text("log"),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }),
+    heartbeatAt: timestamp("heartbeat_at", { withTimezone: true, mode: "date" }),
+    finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
+  },
+  (table) => [
+    index("render_project_idx").on(table.projectId, table.createdAt.desc()),
+    uniqueIndex("render_one_active_idx")
+      .on(table.projectId)
+      .where(sql`${table.state} in ('queued', 'running')`),
+  ],
 );
 
 export const videoUploads = pgTable("video_upload", {
@@ -361,6 +400,7 @@ export const schema = {
   videoCuts,
   videoUploads,
   videoUploadParts,
+  renders,
   events,
   projectAssets,
 };

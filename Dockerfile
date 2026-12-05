@@ -11,6 +11,25 @@ COPY . .
 RUN npm run build
 RUN npm prune --omit=dev
 
+# The render machine: `az acr build --target render`. It gets no fonts from the image. The
+# Windows fonts the kit measures against come from private storage when a render starts.
+FROM node:22-bookworm-slim AS render
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium ffmpeg fontconfig ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+# Projects look for Edge under PROGRAMFILES; this stand-in runs Chromium with the same flags.
+RUN mkdir -p /opt/edge/Microsoft/Edge/Application \
+ && printf '#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage --font-render-hinting=none "$@"\n' \
+      > /opt/edge/Microsoft/Edge/Application/msedge.exe \
+ && chmod 755 /opt/edge/Microsoft/Edge/Application/msedge.exe
+ENV PROGRAMFILES=/opt/edge \
+    PROMO_FILM_BROWSER=/opt/edge/Microsoft/Edge/Application/msedge.exe \
+    NODE_ENV=production
+WORKDIR /app
+COPY worker/render.mjs ./worker/render.mjs
+USER node
+CMD ["node", "worker/render.mjs"]
+
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \

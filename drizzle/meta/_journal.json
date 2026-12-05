@@ -29,6 +29,13 @@
       "when": 1780000300000,
       "tag": "0003_site_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1780000400000,
+      "tag": "0004_renders",
+      "breakpoints": true
     }
   ]
 }

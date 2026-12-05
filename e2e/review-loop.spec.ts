@@ -50,7 +50,7 @@ async function pickPerson(page: Page, label: string, login: string) {
   await expect(page.getByRole("button", { name: `Remove ${login}` })).toBeVisible();
 }
 
-async function createLiveProject(page: Page) {
+async function createLiveProject(page: Page, branch = "main") {
   await expectAccessible(page, "home");
   await page.getByRole("button", { name: "New project" }).first().click();
   await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
@@ -58,7 +58,7 @@ async function createLiveProject(page: Page) {
   await page.getByLabel("Project name").fill("MCP launch film");
   await page.getByLabel("Owner").fill("github");
   await page.getByLabel("Repository").fill("promo-film");
-  await page.getByLabel("Branch").fill("main");
+  await page.getByLabel("Branch").fill(branch);
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/projects\/proj_/);
   return page.url().split("/").pop()!;
@@ -591,3 +591,28 @@ test("site roles: members can't create, admins grant creator, viewers can't comm
   await Promise.all([member.context.close(), admin.context.close(), viewer.context.close()]);
 });
 
+
+test("the owner renders an MP4 on the server and gets its captions", async ({ browser }) => {
+  const owner = await signIn(browser, "burke");
+  await createLiveProject(owner.page, "render");
+  const page = owner.page;
+
+  await page.getByRole("button", { name: /^MP4/ }).click();
+  await page.getByRole("menuitem", { name: "Render MP4" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Rendering MP4" })).toBeVisible();
+  await expect(page.getByText("The MP4 is ready in the MP4 menu")).toBeVisible({ timeout: 90_000 });
+
+  await page.getByRole("button", { name: /^MP4 v1/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Render MP4" })).toBeEnabled();
+  await page.getByTestId("play-milestone").click();
+  await expect(page.getByText("Review fixture.mp4").first()).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "Captions" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.srt$/);
+  expect(readFileSync(await download.path(), "utf8")).toContain("Review fixture");
+  await expectAccessible(page, "rendered cut");
+
+  await owner.context.close();
+});

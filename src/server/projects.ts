@@ -1,8 +1,10 @@
-import { and, count, desc, eq, gt, inArray, ne, or } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
+import { renderRunner } from "@/server/env";
 import { appendEvent } from "@/server/events";
 import { id } from "@/server/ids";
 import { HttpError, type Actor } from "@/server/http";
+import { latestRender } from "@/server/renders";
 import {
   branchRevision,
   changedPaths,
@@ -262,6 +264,7 @@ export async function getProjectSnapshot(projectId: string) {
       mime: schema.videoCuts.mime,
       size: schema.videoCuts.size,
       createdAt: schema.videoCuts.createdAt,
+      hasCaptions: sql<boolean>`${schema.videoCuts.captions} is not null`,
     })
     .from(schema.videoCuts)
     .where(eq(schema.videoCuts.projectId, projectId))
@@ -270,6 +273,9 @@ export async function getProjectSnapshot(projectId: string) {
     ...project,
     revisions: projectRevisions,
     cuts,
+    render: await latestRender(projectId),
+    renderEnabled:
+      renderRunner() !== "off" && project.kind === "live" && Boolean(project.repoOwner),
   };
 }
 
