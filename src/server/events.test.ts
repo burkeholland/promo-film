@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDb, getDb, schema } from "@/server/db";
 import { listEvents, parseEventCursor } from "@/server/events";
@@ -7,6 +7,7 @@ import type { Actor } from "@/server/http";
 import { createProject, touchesFolder, visibleProjects } from "@/server/projects";
 import { createNote } from "@/server/review";
 import { contentDisposition } from "@/app/api/cuts/[id]/route";
+import { cutDownloadBase, cutFileBase, getVideoCut } from "@/server/videos";
 import { pollLiveRevisions } from "../../server/revision-poll";
 
 afterAll(async () => closeDb());
@@ -314,5 +315,30 @@ describe("milestone download names", () => {
     expect(header).toContain("filename*=UTF-8''Caf%C3%A9%20%22final%22%20%F0%9F%8E%AC.mp4");
     expect(contentDisposition("🎬.mp4")).toContain('filename="video.mp4"');
     expect(contentDisposition("🎬")).toContain('filename="video.mp4"');
+  });
+
+  it("saves a download as project-title-vN", () => {
+    expect(cutFileBase("Code Mode: Launch!", 3)).toBe("code-mode-launch-v3");
+    expect(cutFileBase("Café déjà vu", 1)).toBe("cafe-deja-vu-v1");
+    expect(cutFileBase("🎬", 2)).toBe("promo-v2");
+    expect(contentDisposition("code-mode-v3.mp4", "attachment")).toMatch(/^attachment; filename="code-mode-v3\.mp4"/);
+  });
+
+  it("numbers cuts oldest first, even with microsecond timestamps", async () => {
+    const owner = person("cuts-owner");
+    const db = await getDb();
+    await db.insert(schema.users).values({ id: owner.id, githubId: "gh-cuts-owner", login: owner.login });
+    const project = await createProject(owner, { title: "Code Mode: Launch!", kind: "upload" });
+    const stamps = ["2026-01-01 10:00:00.100123+00", "2026-01-01 10:00:00.200456+00", "2026-01-01 10:00:00.300789+00"];
+    for (const [i, stamp] of stamps.entries()) {
+      await db.execute(
+        sql`insert into video_cut (id, project_id, uploaded_by, name, size, storage_key, created_at)
+            values (${`cut-${i}`}, ${project.id}, ${owner.id}, 'x.mp4', 1, ${`key-${i}`}, ${stamp}::timestamptz)`,
+      );
+    }
+    for (const i of [0, 1, 2]) {
+      const cut = await getVideoCut(`cut-${i}`);
+      expect(await cutDownloadBase(cut!)).toBe(`code-mode-launch-v${i + 1}`);
+    }
   });
 });

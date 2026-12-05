@@ -18,6 +18,7 @@ import {
   Captions,
   Check,
   ChevronDown,
+  Download,
   Eye,
   FilmIcon,
   History,
@@ -1071,26 +1072,41 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                   {shownCut ? (
                     <div className="stage-top">
                       <span className="stage-tag">{shownCut.name}</span>
-                      {shownCut.hasCaptions ? (
+                      <div className="stage-actions">
                         <a
                           className="btn btn-sm stage-back"
-                          href={`/api/cuts/${shownCut.id}/captions`}
+                          href={`/api/cuts/${shownCut.id}?download=1`}
                           download
+                          aria-label="Download"
                         >
-                          <Captions aria-hidden="true" /> Captions
+                          <Download aria-hidden="true" />
+                          <span className="stage-label">Download</span>
                         </a>
-                      ) : null}
-                      {project.kind === "live" ? (
-                        <button
-                          className="btn btn-sm stage-back"
-                          onClick={() => {
-                            setCutId(null);
-                            backToLive();
-                          }}
-                        >
-                          <ArrowLeft aria-hidden="true" /> Back to live preview
-                        </button>
-                      ) : null}
+                        {shownCut.hasCaptions ? (
+                          <a
+                            className="btn btn-sm stage-back"
+                            href={`/api/cuts/${shownCut.id}/captions`}
+                            download
+                            aria-label="Captions"
+                          >
+                            <Captions aria-hidden="true" />
+                            <span className="stage-label">Captions</span>
+                          </a>
+                        ) : null}
+                        {project.kind === "live" ? (
+                          <button
+                            className="btn btn-sm stage-back"
+                            aria-label="Back to live preview"
+                            onClick={() => {
+                              setCutId(null);
+                              backToLive();
+                            }}
+                          >
+                            <ArrowLeft aria-hidden="true" />
+                            <span className="stage-label">Back to live preview</span>
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
                 </div>
@@ -1646,28 +1662,41 @@ function CutsMenu({
         <div className="menu cuts-menu" id={menuId} role="menu" aria-label="MP4 cuts">
           {cuts.map((cut, index) => {
             const revision = revisions.find((item) => item.id === cut.revisionId);
+            const version = cuts.length - index;
             return (
-              <button
-                key={cut.id}
-                className={`menu-item cut-item${cut.id === playingId ? " on" : ""}`}
-                role="menuitem"
-                data-testid={index === 0 ? "play-milestone" : undefined}
-                onClick={() => {
-                  setOpen(false);
-                  onPlay(cut);
-                }}
-              >
-                <span className="cut-thumb" aria-hidden="true">
-                  <PlayIcon />
-                </span>
-                <span className="cut-text">
-                  <strong>{cut.name}</strong>
-                  <small>
-                    v{index + 1} · {megabytes(cut.size)}
-                    {revision ? ` · ${revision.sha.slice(0, 7)}` : ""}
-                  </small>
-                </span>
-              </button>
+              <div key={cut.id} className={`cut-row${cut.id === playingId ? " on" : ""}`}>
+                <button
+                  className="menu-item cut-item"
+                  role="menuitem"
+                  data-testid={index === 0 ? "play-milestone" : undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    onPlay(cut);
+                  }}
+                >
+                  <span className="cut-thumb" aria-hidden="true">
+                    <PlayIcon />
+                  </span>
+                  <span className="cut-text">
+                    <strong>{cut.name}</strong>
+                    <small>
+                      v{version} · {megabytes(cut.size)}
+                      {revision ? ` · ${revision.sha.slice(0, 7)}` : ""}
+                    </small>
+                  </span>
+                </button>
+                <a
+                  className="menu-item cut-download"
+                  role="menuitem"
+                  href={`/api/cuts/${cut.id}?download=1`}
+                  download
+                  aria-label={`Download v${version}`}
+                  title="Download"
+                  onClick={() => setOpen(false)}
+                >
+                  <Download aria-hidden="true" />
+                </a>
+              </div>
             );
           })}
           {cuts.length ? null : <p className="menu-empty">No MP4s yet.</p>}

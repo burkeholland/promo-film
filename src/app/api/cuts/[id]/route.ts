@@ -5,16 +5,16 @@ import {
   route,
 } from "@/server/http";
 import { getVideoStorage } from "@/server/video-storage";
-import { getVideoCut } from "@/server/videos";
+import { cutDownloadBase, getVideoCut } from "@/server/videos";
 
 type Context = { params: Promise<{ id: string }> };
 
 /** RFC 6266: an ASCII fallback plus the exact UTF-8 name, so "Café 🎬.mp4" survives. */
-export function contentDisposition(name: string): string {
+export function contentDisposition(name: string, type: "inline" | "attachment" = "inline"): string {
   const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "").trim();
   const fallback = /[a-z0-9]/i.test(ascii.replace(/\.[a-z0-9]{1,8}$/i, "")) ? ascii : "video.mp4";
   const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `inline; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
 function byteRange(header: string | null, size: number) {
@@ -34,12 +34,16 @@ export const GET = route(async (request, { params }: Context) => {
   if (!cut) throw new HttpError(404, "Video not found");
   await requireProjectAccess(cut.projectId, actor, "view");
   const range = byteRange(request.headers.get("range"), cut.size);
+  // ?download=1 saves the file as "project-title-v3.mp4" instead of playing it.
+  const disposition = new URL(request.url).searchParams.has("download")
+    ? contentDisposition(`${await cutDownloadBase(cut)}.mp4`, "attachment")
+    : contentDisposition(cut.name);
   const stream = await getVideoStorage().stream(cut.storageKey, range ?? undefined);
   const headers = new Headers({
     "Content-Type": cut.mime,
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, max-age=3600",
-    "Content-Disposition": contentDisposition(cut.name),
+    "Content-Disposition": disposition,
     "Content-Length": String(range ? range.end - range.start + 1 : cut.size),
   });
   if (range) headers.set("Content-Range", `bytes ${range.start}-${range.end}/${cut.size}`);

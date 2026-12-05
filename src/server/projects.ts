@@ -268,7 +268,7 @@ export async function getProjectSnapshot(projectId: string) {
     })
     .from(schema.videoCuts)
     .where(eq(schema.videoCuts.projectId, projectId))
-    .orderBy(desc(schema.videoCuts.createdAt));
+    .orderBy(desc(schema.videoCuts.createdAt), desc(schema.videoCuts.id));
   return {
     ...project,
     revisions: projectRevisions,
