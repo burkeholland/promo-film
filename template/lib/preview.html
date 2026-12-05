@@ -710,8 +710,11 @@ function advance(now) {
     const frozen = !video.paused && now - E.ctChangedAt > 500;
     // The sound only drives this part while it is inside the part's stretch of the recording. A
     // trimmed pause shorter than the drift allowance would otherwise leave the sound in the part
-    // before (or run it on past this part's end) and bounce the playhead across the cut.
-    const inPart = video.currentTime >= segment.from - 1 / FPS && video.currentTime < segment.to + 1 / FPS;
+    // before (or run it on past this part's end) and bounce the playhead across the cut. When the
+    // next part simply continues the recording, the sound running on past the end is right.
+    const following = M.segments[M.segments.indexOf(segment) + 1];
+    const runsOn = Boolean(following && !following.silent && !following.lead && Math.abs(following.from - segment.to) < 1 / FPS);
+    const inPart = video.currentTime >= segment.from - 1 / FPS && (runsOn || video.currentTime < segment.to + 1 / FPS);
     if (audioReady() && !frozen && inPart && Math.abs(drift) <= .25) {
       E.waitSince = 0;
       const heard = segment.start + segment.lead + (video.currentTime - segment.from);
@@ -722,8 +725,9 @@ function advance(now) {
       const off = heard - even;
       next = Math.abs(off) > .08 ? heard : Math.max(before, even + off * .06);
       // Crossing into a part that starts elsewhere in the recording moves the sound there now.
+      // A part that continues the recording leaves the sound alone: it is already there.
       const ahead = segmentAt(next);
-      if (ahead !== segment) {
+      if (ahead !== segment && !(ahead === following && runsOn)) {
         const target = recAt(next);
         if (target != null && Math.abs(video.currentTime - target) > 1 / 120) startAudio(target);
       }

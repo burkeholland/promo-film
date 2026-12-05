@@ -88,16 +88,20 @@ def ramps(n: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def bed(seconds: float, tone: np.ndarray) -> np.ndarray:
-    """Room tone of any length: the stretch looped with 0.1 s crossfades, so no loop point clicks."""
+    """Room tone of any length: the stretch looped with 0.1 s crossfades, so no loop point clicks.
+    Only the overlaps are ramped, so the bed is at full level from its first sample (the seam's
+    own 30 ms crossfade does the edges)."""
     n = int(round(seconds * SR))
-    k = int(.1 * SR)
+    k = min(int(.1 * SR), len(tone) // 2)
     up, down = ramps(k)
     out = np.zeros(n + len(tone))
     pos = 0
     while pos < n:
         piece = tone.copy()
-        piece[:k] *= up
-        piece[-k:] *= down
+        if pos > 0:
+            piece[:k] *= up
+        if pos + len(tone) - k < n:
+            piece[-k:] *= down
         out[pos: pos + len(piece)] += piece
         pos += len(tone) - k
     return out[:n]
