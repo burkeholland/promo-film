@@ -12,22 +12,44 @@ import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 
 const LOG_LIMIT = 16_000;
+/** A script that prints nothing for this long has hung. render.mjs prints every 10 seconds. */
+export const STALL_MS = 20 * 60_000;
 
-/** Parses render.mjs output into how much of the films are done (0-1). */
+// Where each step starts on the progress bar, roughly in proportion to the time it takes.
+export const STEPS = {
+  starting: 0,
+  files: 0.03,
+  films: 0.06,
+  composing: 0.88,
+  captions: 0.95,
+  uploading: 0.96,
+};
+
+/** Parses render.mjs output into how much of the films are done (0-1) and which one is going. */
 export function filmTracker(scenes) {
   const done = new Map(scenes.map(scene => [scene, 0]));
   return {
     line(text) {
-      const match = /^(\S+): (?:frame (\d+)\/(\d+)|(up to date|wrote ))/.exec(text.trim());
+      const match = /^(\S+): (?:frame (\d+)\/(\d+)|(up to date|wrote )|\d+ browsers ready)/.exec(text.trim());
       if (!match || !done.has(match[1])) return false;
-      done.set(match[1], match[4] ? 1 : Math.min(1, Number(match[2]) / Math.max(1, Number(match[3]))));
+      if (match[4]) done.set(match[1], 1);
+      else if (match[2]) done.set(match[1], Math.min(1, Number(match[2]) / Math.max(1, Number(match[3]))));
       return true;
     },
     get value() {
       if (!scenes.length) return 1;
       return [...done.values()].reduce((sum, value) => sum + value, 0) / scenes.length;
     },
+    get stage() {
+      const finished = [...done.values()].filter(value => value >= 1).length;
+      return `Rendering scene ${Math.min(scenes.length, finished + 1)} of ${scenes.length}`;
+    },
   };
+}
+
+/** Progress inside a step with no output of its own: keeps moving, slower and slower, never past the end. */
+export function easeTowards(from, to, elapsedMs, typicalMs) {
+  return from + (to - from) * 0.9 * (1 - Math.exp(-elapsedMs / typicalMs));
 }
 
 /** The path inside root, or an error for anything that would land outside it. */
@@ -69,7 +91,7 @@ function httpError(message, status) {
   return error;
 }
 
-export async function renderJob({ studioUrl, renderId, token, workers }) {
+export async function renderJob({ studioUrl, renderId, token, workers, stallMs = STALL_MS }) {
   const api = `${studioUrl.replace(/\/+$/, '')}/api/render-jobs/${encodeURIComponent(renderId)}`;
   const auth = { Authorization: `Bearer ${token}` };
   let log = '';
@@ -101,7 +123,7 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
   };
 
   // Progress doubles as the heartbeat. Studio says when a render was stopped, so this one quits.
-  let last = { stage: 'Getting files', progress: 0 };
+  let last = { stage: 'Starting', progress: 0 };
   let lastSent = 0;
   const progress = async (stage, value, force = false) => {
     last = { stage, progress: Math.min(1, Math.max(0, value)) };
@@ -124,7 +146,16 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
     children.add(child);
     let pending = '';
     let output = '';
+    let heard = Date.now();
+    let stalled = false;
+    const watchdog = setInterval(() => {
+      if (Date.now() - heard < stallMs) return;
+      stalled = true;
+      clearInterval(watchdog);
+      killTree(child);
+    }, Math.min(30_000, stallMs / 4));
     const take = data => {
+      heard = Date.now();
       const text = String(data);
       note(text);
       output += text;
@@ -135,11 +166,13 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
     };
     child.stdout.on('data', take);
     child.stderr.on('data', take);
-    child.on('error', fail);
+    child.on('error', error => { clearInterval(watchdog); fail(error); });
     child.on('exit', code => {
+      clearInterval(watchdog);
       children.delete(child);
       if (pending) onLine(pending);
       if (cancelled) fail(new Error('Stopped'));
+      else if (stalled) fail(new Error(`The render stalled: nothing happened for ${Math.round(stallMs / 60_000)} minutes`));
       else if (code === 0) done(output);
       else fail(new Error(`node ${args.join(' ')} failed (exit ${code})`));
     });
@@ -199,7 +232,7 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
           const result = await response.json().catch(() => ({}));
           throw httpError(result.error || `Upload failed (${response.status})`, response.status);
         });
-        await progress('Uploading the MP4', 0.97 + 0.03 * ((index + 1) / chunkCount));
+        await progress('Uploading the MP4', STEPS.uploading + (1 - STEPS.uploading) * ((index + 1) / chunkCount));
       }
     } finally {
       await handle.close();
@@ -216,15 +249,16 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
   try {
     const job = await call({ action: 'start' });
     note(`Rendering ${job.title} at ${job.sha}\n`);
-    await progress('Getting files', 0, true);
+    await progress('Starting', STEPS.starting, true);
     await installFonts();
     const files = job.files ?? [];
     const total = files.reduce((sum, file) => sum + (file.size || 0), 0) || 1;
     let fetched = 0;
+    await progress('Getting files', STEPS.files, true);
     await eachLimit(files, 6, async file => {
       await download(`${api}/files?path=${encodeURIComponent(file.path)}`, safePath(work, file.path));
       fetched += file.size || 0;
-      await progress('Getting files', 0.1 * (fetched / total));
+      await progress('Getting files', STEPS.files + (STEPS.films - STEPS.files) * (fetched / total));
     });
     if (cancelled) throw new Error('Stopped');
     note(`Fetched ${files.length} files\n`);
@@ -242,18 +276,29 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
     const edit = JSON.parse(/^EDIT (.+)$/m.exec(read)?.[1] ?? '{}');
     const scenes = Array.isArray(edit.scenes) ? edit.scenes.map(String) : [];
     const films = filmTracker(scenes);
-    await progress('Rendering the films', 0.1, true);
+    const filmsAt = value => STEPS.films + (STEPS.composing - STEPS.films) * value;
+    await progress(films.stage, filmsAt(0), true);
     await run(work, ['render.mjs', '--all', ...(workers ? ['--workers', String(workers)] : [])], line => {
-      if (films.line(line)) progress('Rendering the films', 0.1 + 0.75 * films.value);
+      if (films.line(line)) progress(films.stage, filmsAt(films.value));
     });
 
-    await progress('Composing', 0.85, true);
-    const composed = await run(work, ['compose.mjs']);
+    // compose.mjs prints nothing until it's done, so ease the bar along while it works.
+    const composeStarted = Date.now();
+    await progress('Mixing sound and video', STEPS.composing, true);
+    const easing = setInterval(() => {
+      progress('Mixing sound and video', easeTowards(STEPS.composing, STEPS.captions, Date.now() - composeStarted, 90_000));
+    }, 5000);
+    let composed;
+    try {
+      composed = await run(work, ['compose.mjs']);
+    } finally {
+      clearInterval(easing);
+    }
     const wrote = /^Wrote (.+?\.mp4): /m.exec(composed);
     if (!wrote) throw new Error("compose.mjs didn't say which MP4 it wrote");
     const video = safePath(work, wrote[1]);
 
-    await progress('Writing captions', 0.95, true);
+    await progress('Writing captions', STEPS.captions, true);
     let captions;
     try {
       await run(work, ['captions.mjs']);
@@ -263,7 +308,7 @@ export async function renderJob({ studioUrl, renderId, token, workers }) {
       note(`No captions: ${error.message}\n`);
     }
 
-    await progress('Uploading the MP4', 0.97, true);
+    await progress('Uploading the MP4', STEPS.uploading, true);
     await upload(video, basename(video));
     if (cancelled) throw new Error('Stopped');
     await call({ action: 'finish', captions, log });

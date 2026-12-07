@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
 import { GrowingTextarea } from "@/components/growing-textarea";
+import { renderStatus } from "@/components/render-status";
 import {
   INVITE_ROLES,
   PeoplePicker,
@@ -95,6 +96,7 @@ type Render = {
   progress: number;
   error: string | null;
   cutId: string | null;
+  startedAt?: string | null;
 };
 type Project = {
   id: string;
@@ -919,9 +921,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
         </div>
         <div className="ws-people">
           {rendering && project.render ? (
-            <span className="upload-status" role="status" title={project.render.stage}>
-              Rendering MP4 · {Math.round(project.render.progress * 100)}%
-            </span>
+            <RenderBadge render={project.render} />
           ) : null}
           {upload ? (
             <span className="upload-status" role="status">
@@ -1623,6 +1623,16 @@ function ShortcutsMenu() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+function RenderBadge({ render }: { render: Render }) {
+  const { stage, detail } = renderStatus(render);
+  return (
+    <span className="upload-status render-status" role="status" title="Rendering the MP4">
+      <span className="render-stage">{stage}</span>
+      {detail ? <span className="render-detail">{detail}</span> : null}
+    </span>
   );
 }
 
