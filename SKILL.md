@@ -164,6 +164,9 @@ transcript and the sound tools). On Windows on Arm, use the x64 Python: faster-w
 2. Put product names in `transcript/vocabulary.txt`, then `python tools/transcribe.py`. Read
    `transcript/<name>.txt`. Fix what Whisper misheard in `transcript/fixes.txt` and run it again
    (seconds: the listening is cached).
+   No recording, only a script: make a silent track of the target length and time the edit with
+   `frame(n)` ("A film with no voice" in [references/kit.md](references/kit.md)), and put the
+   script's lines on screen ("No voiceover" in [references/direction.md](references/direction.md)).
 3. View every screenshot there is. List each screen the script talks about and mark it: in the
    kit, in `examples/`, in a screenshot, or to draw.
 4. Do not stop for what is missing. Draw a screen with no screenshot in the app's language from
