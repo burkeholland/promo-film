@@ -23,7 +23,7 @@ To make a kit for another app:
    browser frame or the page alone; for a phone app, a device frame on a plain board.
 4. Swap `assets/` (icon, wallpaper, fonts, logos) for the new app's.
 5. Build the first screen, compare it with its screenshot until it is within 2 px, then build
-   the opening ten seconds before any other screen.
+   the rest.
 
 The scenes in `examples/` then serve as choreography to copy (how a menu opens, how typing is
 paced, where the camera goes), not as screens.
@@ -244,8 +244,10 @@ In `SKILL/examples/custom-instructions/` (a 65 s promo over a voiceover, cues th
 
 ## Adding a screen that is not here
 
-1. Ask for a screenshot at 100% zoom and, if anything moves, a short screen recording. If the
-   app's source is at hand, read sizes and colors from it: it is faster and exact.
+1. Use the person's screenshot at 100% zoom and screen recording if they gave them. If the
+   app's source is at hand, read sizes and colors from it: it is faster and exact. With neither,
+   do not stop to ask: draw it from the nearest real screen (last paragraph below) and skip the
+   comparison in step 4.
 2. Measure the screenshot with the ui-craft skill (`uicheck.py elements`, `colors`, `bands`). Write
    the numbers down as constants. Do not eyeball.
 3. Write a builder in the kit module the screen belongs to (or a new module). It takes its text
@@ -256,5 +258,5 @@ In `SKILL/examples/custom-instructions/` (a 65 s promo over a voiceover, cues th
 5. States the screenshot does not show (hover, pressed, open, disabled) come from the recording
    or the app's source. If you have to invent one, it goes on the made-up list.
 
-A screen that does not exist yet (an unreleased feature) is designed in the app's language from
-the nearest real screen, and goes on the made-up list.
+A screen with no screenshot, or one that does not exist yet (an unreleased feature), is designed
+in the app's language from the nearest real screen, tagged `DRAWN`, and goes on the made-up list.
