@@ -599,7 +599,7 @@ test("the owner renders an MP4 on the server and gets its captions", async ({ br
 
   await page.getByRole("button", { name: /^MP4/ }).click();
   await page.getByRole("menuitem", { name: "Render MP4" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Rendering MP4" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /render machine|\d+%/ })).toBeVisible();
   await expect(page.getByText("The MP4 is ready in the MP4 menu")).toBeVisible({ timeout: 90_000 });
 
   await page.getByRole("button", { name: /^MP4 v1/ }).click();

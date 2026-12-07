@@ -16,10 +16,11 @@ import {
   latestRender,
   reportRenderProgress,
   RENDER_HEARTBEAT_MS,
+  RENDER_MAX_MS,
   startRender,
 } from "@/server/renders";
 import { putVideoChunk } from "@/server/videos";
-import { filmTracker, safePath } from "../../worker/render.mjs";
+import { easeTowards, filmTracker, safePath, STEPS } from "../../worker/render.mjs";
 
 const launches = vi.hoisted(() => ({ tokens: [] as string[], fail: false }));
 vi.mock("@/server/render-runner", () => ({
@@ -139,6 +140,23 @@ describe("server renders", () => {
     });
     await expect(startRender(project, owner)).resolves.toMatchObject({ state: "queued" });
   });
+
+  it("stops a render that runs far too long even while it checks in", async () => {
+    const project = await loadProject(projectId);
+    await failStaleRenders(projectId, new Date(Date.now() + RENDER_MAX_MS + 1000));
+    const long = await startRender(project, owner);
+    const token = launches.tokens[0];
+    const running = await authorizeRender(long.id, request(token));
+    await claimRender(running);
+    const later = new Date(Date.now() + RENDER_MAX_MS + 1000);
+    const db = await getDb();
+    await db.update(schema.renders).set({ heartbeatAt: later }).where(eq(schema.renders.id, long.id));
+    expect(await failStaleRenders(projectId, later)).toBe(1);
+    expect(await latestRender(projectId)).toMatchObject({
+      state: "failed",
+      error: "The render took too long and was stopped",
+    });
+  });
 });
 
 describe("render worker helpers", () => {
@@ -148,13 +166,27 @@ describe("render worker helpers", () => {
     expect(renderRunner({ ...production, PROMO_RENDER_RUNNER: "local" } as AppEnv)).toBe("off");
     expect(renderRunner({ ...production, PROMO_RENDER_RUNNER: "aca", PROMO_RENDER_JOB_ID: "/jobs/x" } as AppEnv)).toBe("aca");
   });
-  it("averages scene progress from the kit's output", () => {
+  it("averages scene progress from the kit's output and names the scene going", () => {
     const tracker = filmTracker(["intro", "demo"]);
+    expect(tracker.stage).toBe("Rendering scene 1 of 2");
     expect(tracker.line("intro: frame 30/60  30.0 fps")).toBe(true);
     expect(tracker.value).toBe(0.25);
-    expect(tracker.line("demo: up to date")).toBe(true);
+    expect(tracker.line("intro: wrote build/intro.mp4 in 9s")).toBe(true);
+    expect(tracker.line("demo: 3 browsers ready in 4.4s")).toBe(true);
+    expect(tracker.stage).toBe("Rendering scene 2 of 2");
+    expect(tracker.value).toBe(0.5);
     expect(tracker.line("other: frame 1/2")).toBe(false);
-    expect(tracker.value).toBe(0.75);
+    expect(tracker.line("demo: up to date")).toBe(true);
+    expect(tracker.value).toBe(1);
+    expect(tracker.stage).toBe("Rendering scene 2 of 2");
+  });
+
+  it("eases a quiet step along without reaching the next one", () => {
+    expect(easeTowards(0.88, 0.95, 0, 90_000)).toBe(0.88);
+    const later = easeTowards(0.88, 0.95, 90_000, 90_000);
+    expect(later).toBeGreaterThan(0.9);
+    expect(easeTowards(0.88, 0.95, 60 * 60_000, 90_000)).toBeLessThan(0.95);
+    expect(STEPS.films).toBeLessThan(STEPS.composing);
   });
 
   it("keeps downloaded files inside the project", () => {

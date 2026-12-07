@@ -1291,6 +1291,23 @@ details.disclosure[open] summary {
   font-size: 13px;
 }
 
+.render-status {
+  display: inline-flex;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.render-stage {
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.render-detail::before {
+  content: "· ";
+}
+
 .presence-stack {
   display: flex;
   align-items: center;

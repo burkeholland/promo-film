@@ -16,7 +16,9 @@ type Project = typeof schema.projects.$inferSelect;
 /** A running render that hasn't checked in for this long has died. */
 export const RENDER_HEARTBEAT_MS = 5 * 60_000;
 /** A render no machine has picked up after this long never will be. */
-export const RENDER_QUEUE_MS = 15 * 60_000;
+export const RENDER_QUEUE_MS = 10 * 60_000;
+/** No render takes this long; one that does is stuck even if its machine still checks in. */
+export const RENDER_MAX_MS = 3 * 60 * 60_000;
 const MAX_LOG = 16_000;
 const MAX_CAPTIONS = 2 * 1024 * 1024;
 
@@ -30,6 +32,7 @@ export function publicRender(render: Render) {
     cutId: render.cutId,
     revisionId: render.revisionId,
     createdAt: render.createdAt,
+    startedAt: render.startedAt,
     finishedAt: render.finishedAt,
   };
 }
@@ -54,13 +57,17 @@ export async function failStaleRenders(projectId?: string, now = new Date()): Pr
   const db = await getDb();
   const heartbeatCutoff = new Date(now.getTime() - RENDER_HEARTBEAT_MS);
   const queueCutoff = new Date(now.getTime() - RENDER_QUEUE_MS);
+  const maxCutoff = new Date(now.getTime() - RENDER_MAX_MS);
   const stale = await db
     .update(schema.renders)
     .set({
       state: "failed",
       tokenHash: null,
       finishedAt: now,
-      error: sql`case when ${schema.renders.state} = 'queued' then 'The render machine didn''t start' else 'The render stopped responding' end`,
+      error: sql`case
+        when ${schema.renders.state} = 'queued' then 'The render machine didn''t start. Try again.'
+        when ${schema.renders.startedAt} < ${maxCutoff} then 'The render took too long and was stopped'
+        else 'The render stopped responding' end`,
     })
     .where(
       and(
@@ -72,6 +79,7 @@ export async function failStaleRenders(projectId?: string, now = new Date()): Pr
             or(
               lt(schema.renders.heartbeatAt, heartbeatCutoff),
               and(isNull(schema.renders.heartbeatAt), lt(schema.renders.startedAt, heartbeatCutoff)),
+              lt(schema.renders.startedAt, maxCutoff),
             ),
           ),
         ),
@@ -197,7 +205,7 @@ export async function claimRender(render: Render) {
   const now = new Date();
   const [claimed] = await db
     .update(schema.renders)
-    .set({ state: "running", stage: "Getting files", startedAt: now, heartbeatAt: now })
+    .set({ state: "running", stage: "Starting", startedAt: now, heartbeatAt: now })
     .where(and(eq(schema.renders.id, render.id), eq(schema.renders.state, "queued")))
     .returning();
   if (!claimed) throw new HttpError(409, "This render was already started");
