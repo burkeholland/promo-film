@@ -44,9 +44,9 @@ Later, `git -C "$HOME/.copilot/skills/promo-film" pull` updates it.
 
 ### Make a video
 
-Ask in plain words, for example "Make a promo video from this talk track and these screenshots.
-Start with the first 10 seconds." The agent starts a project folder, writes a short outline,
-builds the first ten seconds, and gives you a live preview link. `SKILL.md` is what the agent
+Ask in plain words, for example "Make a promo video from this talk track and these screenshots."
+Screenshots are optional. The agent starts a project folder, writes a short outline, builds the
+whole video, and gives you a live preview link. `SKILL.md` is what the agent
 reads: the rules, the workflow and every command.
 
 To start a project by hand:

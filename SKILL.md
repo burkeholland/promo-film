@@ -1,7 +1,7 @@
 ---
 name: promo-film
 description: >-
-  Make a realistic app promo, demo or announcement video from a talk track and screenshots. The app
+  Make a realistic app promo, demo or announcement video from a talk track, with or without screenshots. The app
   is rebuilt in HTML so every label, name and state can change, animated like a real screen
   recording (pointer, typing, menus, slow camera), synced to the spoken words and cut against a
   talking head. Use when the user asks for a "promo video", "social video", "product demo video",
@@ -18,9 +18,9 @@ description: >-
 
 ## Goal
 
-A video that looks like a clean screen recording of the real app, in time with the voice, that the
-person can review within minutes of asking and that can change in minutes when the script, a name
-or the audio changes. Speed of each review round matters more than polish on any one round.
+A video that looks like a clean screen recording of the real app, in time with the voice, built
+whole from the script in one go, and that can change in minutes when the script, a name or the
+audio changes. Speed of each review round matters more than polish on any one round.
 
 ## How it works
 
@@ -45,14 +45,16 @@ or the audio changes. Speed of each review round matters more than polish on any
 **Hand over**, in one message if you can:
 
 1. The recording: a talking head video, or just the voiceover's sound. Its sound is used as is.
-2. Screenshots of every screen you talk about, at 100% zoom, plus one short screen recording of
-   anything that moves (menus, hovers). The recording is where hover colors and timings come from.
+2. Screenshots, if you have them: any screen you talk about, at 100% zoom, plus a short screen
+   recording of anything that moves (menus, hovers). They are optional. Without them the agent
+   draws each screen from the kit and examples to match the real app, and lists what it drew.
 3. Anything that must be different from the screenshots: names, model lists, things to hide.
    The app is shown running Copilot Fusion (High) unless you name another model.
 
 **Say** what you want in plain words. These all work:
 
-- "Make a promo video from this talk track and these screenshots. Start with the first 10 seconds."
+- "Make a promo video from this talk track and these screenshots."
+- "Make a promo video from this script." (no screenshots)
 - "Here's new audio. Update the video."
 - "They renamed X to Y. Fix it everywhere."
 - "Give me a 4K clip of just the part where the local model runs." (or "as a GIF")
@@ -109,8 +111,10 @@ Each of these cost a round of review, or a day, the first time.
    count), and change it there, never in a scene. The picker shows every model in `MODELS`,
    but never an EAP model (any name with "EAP" in it) or GPT-5.6 Sol Fast: both are internal
    only. If a screenshot shows one, leave it out of `MODELS`.
-6. **Ten seconds first.** Build the opening ten seconds, show it, and only then build the rest.
-   The first look decides whether the direction is right.
+6. **Build the whole video.** Go from the script to every scene, end to end, then hand over the
+   preview link. Do not stop at the outline or the opening to wait for a yes, and do not wait for
+   screenshots: a screen with none is drawn from the kit and examples to match the real app, and
+   tagged `DRAWN` (rule 7).
 7. **Say what you made up.** Every screen, number, name or flow that did not come from the person
    is tagged where it is defined, with a comment that has the word `DRAWN` in it and says what is
    made up (`// DRAWN: the trip, the amounts and the replies.`). `node tools/madeup.mjs` collects
@@ -154,23 +158,25 @@ Copies the whole toolkit (`SKILL/template`) so the project stands alone. Needs N
 Microsoft Edge, ffmpeg, and Python with `pip install faster-whisper numpy matplotlib` (the
 transcript and the sound tools). On Windows on Arm, use the x64 Python: faster-whisper has no Arm build.
 
-### 1. Take in the material (one round of questions, not five)
+### 1. Take in the material (no stops)
 
 1. Put the recording in `assets/video/`, name it as `RECORDING` in `film/edit.mjs`.
 2. Put product names in `transcript/vocabulary.txt`, then `python tools/transcribe.py`. Read
    `transcript/<name>.txt`. Fix what Whisper misheard in `transcript/fixes.txt` and run it again
    (seconds: the listening is cached).
-3. View every screenshot. List each screen the script talks about and mark it: in the kit, in
-   `examples/`, or new.
-4. Ask for everything missing **in one message**: screenshots of new screens and states, a screen
-   recording of anything animated, the exact names to show, what to hide. Use the ask_user tool
-   for real decisions (tone, length, format); do not ask what a default answers.
+3. View every screenshot there is. List each screen the script talks about and mark it: in the
+   kit, in `examples/`, in a screenshot, or to draw.
+4. Do not stop for what is missing. Draw a screen with no screenshot in the app's language from
+   the nearest kit screen or example, and tag it `DRAWN`. Pick tone, length and format from the
+   script, and say what you picked when you hand over the link. Ask only when there is nothing to
+   build from at all (no script and no recording).
 
 ### 2. Outline
 
 Write `outline.md` (the template has the shape): one row per beat with the words, what is on
 screen, and whether it exists. Mark camera parts where the speaker looks into the lens and film
-parts where they describe the product. Get a yes on the outline before building. See
+parts where they describe the product. The outline is a plan, not a stop: write it, then keep
+building. See
 [references/direction.md](references/direction.md) for pacing, cuts and camera.
 
 ### 3. Edit
@@ -181,8 +187,8 @@ be a copy of `demo.mjs` so the edit plays end to end from the first hour.
 
 ### 4. Build scenes (the inner loop)
 
-Start `node preview.mjs` once, keep it running, and give the person the link it prints on its
-`Preview:` line. Every video being previewed is a path on one port
+Start `node preview.mjs` once and keep it running. The link to hand over (once every scene is
+built) is the one it prints on its `Preview:` line. Every video being previewed is a path on one port
 (`http://127.0.0.1:4747/<name>/`, where `<name>` is `NAME` in `film/edit.mjs`), so an address names
 its video. Read the address from that line every time. Never type it from memory or from the last
 project: another project's preview may be the one answering. Saving a file in `film/` updates the

@@ -1,6 +1,6 @@
 # <Video name> - outline
 
-**Status:** outline, waiting for a yes.
+**Status:** outline. The whole video is built from it straight away.
 **Recording:** `assets/video/<file>` (<length>). Its sound is the soundtrack.
 **Format:** 16:9, 1920 x 1080, 30 fps.
 **Look:** a real Windows 11 desktop running the app. Real app behavior, a calm pointer, slow
@@ -14,15 +14,13 @@ product. Times are in the recording.
 | Time | Words | Picture | Scene | Have it? |
 | --- | --- | --- | --- | --- |
 | 0:00 - 0:04 | "..." | CAMERA |  |  |
-| 0:04 - 0:14 | "..." | SCREEN: what happens, and on which word | `name` | in the kit / in examples / new: needs a screenshot |
+| 0:04 - 0:14 | "..." | SCREEN: what happens, and on which word | `name` | in the kit / in examples / in a screenshot / drawn |
 
-## Needed from you
+## Drawn without a screenshot
 
-Everything missing, asked once:
+Screens drawn from the kit to match the real app. A screenshot of any of these makes it exact.
 
-- [ ] Screenshot of ... at 100% zoom
-- [ ] A short screen recording of ... (for hover colors and timing)
-- [ ] The exact name to show for ...
+-  ...
 
 ## Decisions
 
