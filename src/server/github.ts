@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { Octokit } from "@octokit/rest";
 import { and, eq } from "drizzle-orm";
@@ -308,6 +309,87 @@ export async function changedPaths(
   } catch (error) {
     if (isReauth(error)) throw error;
     return null;
+  }
+}
+
+/** The folder of every film/edit.mjs on a branch: "" for the top folder, else "videos/launch". */
+export async function filmFolders(
+  actor: Actor,
+  owner: string,
+  repo: string,
+  branch: string,
+): Promise<string[]> {
+  const folderOf = (file: string) =>
+    file === "film/edit.mjs" ? "" : file.endsWith("/film/edit.mjs") ? file.slice(0, -"/film/edit.mjs".length) : null;
+  let files: string[];
+  if (mockEnabled()) {
+    const entries = await readdir(MOCK_ROOT, { recursive: true, withFileTypes: true }).catch(() => []);
+    files = entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.relative(MOCK_ROOT, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
+  } else {
+    const client = await octokitFor(actor.id);
+    try {
+      const { data } = await client.git.getTree({ owner, repo, tree_sha: branch, recursive: "1" });
+      files = data.tree.filter((item) => item.type === "blob" && item.path).map((item) => item.path!);
+    } catch (error) {
+      if (isReauth(error)) throw error;
+      return [];
+    }
+  }
+  return files
+    .map(folderOf)
+    .filter((folder): folder is string => folder !== null && !folder.split("/").includes("node_modules"))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Deletes a folder from a branch in one commit. Refuses the top folder, and fails rather than
+ * overwrite a branch that moved while the commit was being made.
+ */
+export async function removeRepoFolder(
+  actor: Actor,
+  project: { repoOwner: string; repoName: string; repoBranch: string; repoPath: string },
+  message: string,
+): Promise<string> {
+  const folder = project.repoPath.replace(/^\/+|\/+$/g, "");
+  if (!folder) throw new HttpError(400, "Studio won't remove the top folder of a repository");
+  if (mockEnabled()) return "2".repeat(40);
+  const { repoOwner: owner, repoName: repo, repoBranch: branch } = project;
+  const client = await octokitFor(actor.id);
+  const denied = (error: unknown) => {
+    if (isReauth(error)) return error;
+    const status = (error as { status?: number }).status;
+    if (status === 403 || status === 404) {
+      return new HttpError(403, `Your GitHub account can't change ${owner}/${repo}@${branch}`);
+    }
+    if (status === 409 || status === 422) {
+      return new HttpError(409, `GitHub didn't accept the change to ${branch}. It may be protected, or it just changed. Try again.`);
+    }
+    return error;
+  };
+  try {
+    const { data: ref } = await client.git.getRef({ owner, repo, ref: `heads/${branch}` });
+    const head = ref.object.sha;
+    const { data: commit } = await client.git.getCommit({ owner, repo, commit_sha: head });
+    const { data: entries } = await client.git.getTree({ owner, repo, tree_sha: commit.tree.sha, recursive: "1" });
+    if (entries.truncated) throw new HttpError(422, `${owner}/${repo} is too big to change from Studio`);
+    const gone = entries.tree
+      .filter((item) => (item.type === "blob" || item.type === "commit") && item.path?.startsWith(`${folder}/`))
+      .map((item) => ({
+        path: item.path!,
+        mode: item.mode as "100644" | "100755" | "120000" | "160000",
+        type: item.type as "blob" | "commit",
+        sha: null,
+      }));
+    if (!gone.length) throw new HttpError(404, `There's no ${folder} folder on ${branch} to remove`);
+    const { data: tree } = await client.git.createTree({ owner, repo, base_tree: commit.tree.sha, tree: gone });
+    const { data: created } = await client.git.createCommit({ owner, repo, message, tree: tree.sha, parents: [head] });
+    await client.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha: created.sha, force: false });
+    return created.sha;
+  } catch (error) {
+    if (error instanceof HttpError && !isReauth(error)) throw error;
+    throw denied(error);
   }
 }
 

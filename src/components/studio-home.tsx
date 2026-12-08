@@ -5,7 +5,15 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Bot, Clapperboard, Film, GitBranch, MessageSquare, Plus, Video } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
-import { ago, api, Dialog, ErrorBanner, message, ToastProvider, TopBar, type User } from "@/components/ui";
+import { ago, api, Dialog, ErrorBanner, message, ToastProvider, TopBar, useToast, type User } from "@/components/ui";
+
+type Suggestion = {
+  repoOwner: string;
+  repoName: string;
+  repoBranch: string;
+  repoPath: string;
+  title: string;
+};
 
 type Project = {
   id: string;
@@ -32,7 +40,15 @@ function Home({ user }: { user: User }) {
   const [loadError, setLoadError] = useState("");
   const [creating, setCreating] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const toast = useToast();
   const canCreate = user.siteRole === "creator" || user.siteRole === "admin";
+
+  useEffect(() => {
+    const note = sessionStorage.getItem("studio-toast");
+    if (!note) return;
+    sessionStorage.removeItem("studio-toast");
+    toast(note);
+  }, [toast]);
 
   const load = useCallback(async () => {
     const result = await api<{ projects: Project[] }>("/api/projects");
@@ -161,6 +177,20 @@ function CreateProject() {
   const [kind, setKind] = useState<"live" | "upload">("live");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [picked, setPicked] = useState<Suggestion | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api<{ suggestions: Suggestion[] }>("/api/projects/suggestions")
+      .then((result) => live && setSuggestions(result.suggestions))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const keyOf = (s: Suggestion) => `${s.repoOwner}/${s.repoName}@${s.repoBranch}:${s.repoPath}`;
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -197,32 +227,61 @@ function CreateProject() {
           MP4 only
         </button>
       </div>
+      {kind === "live" && suggestions.length ? (
+        <label className="field">
+          <span>Pick a folder</span>
+          <select
+            className="select"
+            value={picked ? keyOf(picked) : ""}
+            onChange={(event) =>
+              setPicked(suggestions.find((s) => keyOf(s) === event.target.value) ?? null)
+            }
+          >
+            <option value="">Or type the details below</option>
+            {suggestions.map((s) => (
+              <option key={keyOf(s)} value={keyOf(s)}>
+                {s.repoPath || "Top folder"} · {s.repoOwner}/{s.repoName}
+                {s.repoBranch === "main" ? "" : ` (${s.repoBranch})`}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      <div className="field-stack" key={picked ? keyOf(picked) : "blank"}>
       <label className="field">
         <span>Project name</span>
-        <input className="input" name="title" placeholder="Copilot automations" required data-autofocus maxLength={120} />
+        <input
+          className="input"
+          name="title"
+          placeholder="Copilot automations"
+          required
+          data-autofocus
+          maxLength={120}
+          defaultValue={picked?.title}
+        />
       </label>
       {kind === "live" ? (
         <>
           <div className="field-row">
             <label className="field">
               <span>Owner</span>
-              <input className="input" name="repoOwner" placeholder="github" required autoComplete="off" />
+              <input className="input" name="repoOwner" placeholder="github" required autoComplete="off" defaultValue={picked?.repoOwner} />
             </label>
             <label className="field">
               <span>Repository</span>
-              <input className="input" name="repoName" placeholder="promo-film" required autoComplete="off" />
+              <input className="input" name="repoName" placeholder="promo-film" required autoComplete="off" defaultValue={picked?.repoName} />
             </label>
           </div>
           <div className="field-row">
             <label className="field">
               <span>Branch</span>
-              <input className="input" name="repoBranch" defaultValue="main" required autoComplete="off" />
+              <input className="input" name="repoBranch" defaultValue={picked?.repoBranch ?? "main"} required autoComplete="off" />
             </label>
             <label className="field">
               <span>
                 Folder <small>optional</small>
               </span>
-              <input className="input" name="repoPath" placeholder="videos/launch" autoComplete="off" />
+              <input className="input" name="repoPath" placeholder="videos/launch" autoComplete="off" defaultValue={picked?.repoPath} />
             </label>
           </div>
           <p className="hint">The folder must hold the project&apos;s film/edit.mjs.</p>
@@ -230,6 +289,7 @@ function CreateProject() {
       ) : (
         <p className="hint">You&apos;ll upload the MP4 from the review page.</p>
       )}
+      </div>
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}
       <div className="dialog-foot">
         <button className="btn btn-primary" disabled={creating} type="submit">

@@ -329,6 +329,10 @@ p {
   gap: 12px;
 }
 
+.field-stack {
+  display: contents;
+}
+
 .banner {
   display: flex;
   align-items: flex-start;
@@ -803,6 +807,37 @@ dialog.dialog::backdrop {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+}
+
+.delete-project {
+  display: grid;
+  gap: 16px;
+}
+
+.delete-project p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.delete-folder {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.delete-folder input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 3px;
+  accent-color: var(--danger);
+}
+
+.delete-folder strong {
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 /* Agent setup */
