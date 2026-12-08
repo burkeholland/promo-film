@@ -49,7 +49,8 @@ audio changes. Speed of each review round matters more than polish on any one ro
    recording of anything that moves (menus, hovers). They are optional. Without them the agent
    draws each screen from the kit and examples to match the real app, and lists what it drew.
 3. Anything that must be different from the screenshots: names, model lists, things to hide.
-   The app is shown running Copilot Fusion (High) unless you name another model.
+   The app always runs Copilot Fusion. Its effort level is the one the source article sets for what
+   is on screen (High when no article sets one), unless you name another model.
 
 **Say** what you want in plain words. These all work:
 
@@ -103,9 +104,12 @@ Each of these cost a round of review, or a day, the first time.
    the app should be moving (typing, a menu, rows arriving, a spinner).
 5. **Names are data.** A product or model name lives in one constant in `film/kit.mjs`. Internal
    or unreleased things in the screenshots (staff labels, internal nav items) come out at the kit.
-   The model the app is on is one of those constants, `DEFAULT_MODEL`, and it is Copilot Fusion
-   at High effort in every video: the composer's chip (the GitHub mark, then "Copilot Fusion ·
-   High"), the CLI's footer, the picker's Model and Effort rows and the checked row in the list all
+   The model the app is on is one of those constants, `DEFAULT_MODEL`, and it is always Copilot
+   Fusion. Its effort level is `FUSION.effort`: the level the source article sets for the
+   automations, tasks or agents on screen, or High when no article sets one. If the article sets
+   different levels for different steps, use the level of the step the video shows. The composer's
+   chip (the GitHub mark, then "Copilot Fusion · <effort>"), the CLI's footer, the picker's Model
+   and Effort rows, the checked row in the list and any run footers all
    follow it. Fusion's reasoning levels are Standard, High and Max; a reasoning menu lists all three.
    Show another model only when the person names one (a model in their screenshots does not
    count), and change it there, never in a scene. The picker shows every model in `MODELS`,
@@ -279,6 +283,7 @@ the lines the films show on screen.
 | "New audio" / a new take | Replace the recording, `python tools/transcribe.py`, open the preview. Cues and cuts that name words have moved already. Each one that fails names the words that changed. Then draft, then final. |
 | "They renamed X" | Change the constant in `film/kit.mjs`, grep for the old name in scenes (title cards and toasts may spell it out), `render --all`, compose. Check one still of the picker, the chat and each title card. |
 | "Show it on another model" / "the chip should be on X" | Set `DEFAULT_MODEL` in `film/kit.mjs` to that model's constant. A new model needs a constant with its card numbers and a place in `MODELS`. The chip, the picker's Model and Context window rows and the check mark follow. `render --all`, then one still of the home page and one of the open list. |
+| "Match the article's effort level" / "show it at Standard" | Set `FUSION.effort` in `film/kit.mjs` to the level the article sets for what is on screen (Standard, High or Max). Grep the scenes and `film/gh.mjs` for a hard-coded effort. `render --all`, then one still showing the chip or a run footer. |
 | "A clip of just this part" | `node render.mjs --scene <name> --clip` (add `--scale 2.5` for 4K). For a flow that is not one scene, write a standalone scene like `demo.mjs`: no clock, its own times. |
 | "As a GIF" | `ffmpeg -i clip.mp4 -vf "fps=15,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" out.gif` |
 | "Hide this" / "that is internal" | Remove it in the kit module, not the scene, so it is gone everywhere. |

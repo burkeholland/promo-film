@@ -70,7 +70,7 @@ const { ui, pops, session, showSession, navHover } =
 //  navRect(i): where sidebar row i is
 
 // The model the app is on is kit.mjs's DEFAULT_MODEL (Copilot Fusion) wherever a scene does not
-// pass one: buildHome's and buildSession's chip (DEFAULT_CHIP, "Copilot Fusion · High", drawn
+// pass one: buildHome's and buildSession's chip (DEFAULT_CHIP, "Copilot Fusion · <effort>", drawn
 // by modelChip with the GitHub mark first), buildMenu's second argument and buildList's third.
 const home = buildHome(ui, { chip, project, branch, mode });
 //  home.page  home.composer  home.chip  home.send  home.cards
@@ -181,9 +181,10 @@ successful run turning into a failure.
 ## Data to set per video
 
 - `kit.mjs`: `DEFAULT_MODEL`, the model the app is on (the chip, the menu's Model, Effort and
-  Context window rows, the check mark in the list). It is Copilot Fusion at High effort, and the
-  chip shows the GitHub mark then "Copilot Fusion · High". Change it only when the person names
-  another model for the video.
+  Context window rows, the check mark in the list). It is always Copilot Fusion. `FUSION.effort`
+  is the effort level the source article sets for what is on screen (High when no article sets
+  one), and the chip shows the GitHub mark then "Copilot Fusion · <effort>". Change the model only
+  when the person names another model for the video.
 - `kit.mjs`: `MODELS` never holds an EAP model (any name with "EAP" in it) or GPT-5.6 Sol Fast.
   Both are internal only, so leave them out even when a screenshot shows them.
 - `kit.mjs`: `MODELS` and the model constants (name, logo, context, prices), `LOCAL`, `USER` (the

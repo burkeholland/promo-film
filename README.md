@@ -11,8 +11,8 @@ Two things that work together:
 
 **All generation runs on Claude Opus 5.5 with reasoning set to High.** In the GitHub Copilot app
 or CLI, pick Claude Opus 5.5 and set its reasoning effort to High before you start. (The model
-*shown inside* the videos is a different thing: the app on screen runs "Copilot Fusion · High"
-unless you name another model.)
+*shown inside* the videos is a different thing: the app on screen always runs Copilot Fusion, at
+the effort level the source article sets, or High when there is no article.)
 
 
 Built and used on Windows. Commands below work in PowerShell.

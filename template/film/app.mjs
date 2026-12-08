@@ -34,7 +34,7 @@ export const MENU_ROWS = [
 ];
 export const MODEL_ROW = 1;
 // With Auto on, the app names it Copilot Fusion and the rows under the divider
-// give way to its effort levels (Standard, High, Max), with High checked.
+// give way to its effort levels (Standard, High, Max), with FUSION.effort checked.
 // Hit tests number these rows from LEVEL_ROW.
 export const LEVELS = FUSION.levels.map((label, i) => ({ label, top: 69 + 28 * i }));
 export const CHOSEN = Math.max(0, FUSION.levels.indexOf(FUSION.effort));
