@@ -289,6 +289,8 @@ export async function filmFolders(
       .filter((entry) => entry.isFile())
       .map((entry) => path.relative(MOCK_ROOT, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
   } else {
+    // The App can read the whole repo; only list folders to people who can see it on GitHub.
+    await getRepository(actor, owner, repo);
     const client = await octokitFor(owner, repo);
     try {
       const { data } = await client.git.getTree({ owner, repo, tree_sha: branch, recursive: "1" });

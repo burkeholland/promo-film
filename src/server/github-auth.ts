@@ -21,7 +21,6 @@ export async function reconcileGitHubUser(profile: GitHubProfile) {
     name: profile.name ?? login,
     email: profile.email ?? null,
     image: profile.avatar_url ?? `https://avatars.githubusercontent.com/u/${githubId}`,
-    githubToken: null,
     lastSignInAt: new Date(),
     updatedAt: new Date(),
   };

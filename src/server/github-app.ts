@@ -118,6 +118,7 @@ async function mintToken(installation: number): Promise<string> {
       const response = await appRequest("POST", `/app/installations/${installation}/access_tokens`);
       if (!response.ok) {
         await response.body?.cancel();
+        if ([401, 403, 404].includes(response.status)) forgetInstallation(installation);
         throw new HttpError(502, "GitHub didn't give Studio access. Check its GitHub App settings.");
       }
       const body = (await response.json()) as { token: string; expires_at: string };
@@ -156,6 +157,15 @@ export async function publicToken(): Promise<string> {
     defaultInstallation = { id: first.id, expires: Date.now() + INSTALLATION_TTL_MS };
   }
   return mintToken(defaultInstallation.id);
+}
+
+/** The App was uninstalled or reinstalled: look the installation up again next time. */
+function forgetInstallation(installation: number) {
+  tokens.delete(installation);
+  for (const [key, entry] of installations) {
+    if (entry.id === installation) installations.delete(key);
+  }
+  if (defaultInstallation?.id === installation) defaultInstallation = null;
 }
 
 /** GitHub turned a token down (App uninstalled or key changed): ask again next time. */

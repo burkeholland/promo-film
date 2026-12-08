@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { seal } from "@/server/crypto";
 import { closeDb, getDb, schema } from "@/server/db";
-import { getRepository } from "@/server/github";
+import { filmFolders, getRepository } from "@/server/github";
 import { resetGitHubAppCache } from "@/server/github-app";
 import { retireStoredGitHubTokens } from "@/server/github-tokens";
 import { HttpError, type Actor } from "@/server/http";
@@ -84,6 +84,9 @@ describe("Studio's GitHub App", () => {
           private: true,
         });
       }
+      if (url.startsWith("/repos/acme/films/git/trees/main")) {
+        return send(200, { tree: [{ type: "blob", path: "secret-launch/film/edit.mjs" }] });
+      }
       send(404, { message: "Not Found" });
     });
     github.listen(0, "127.0.0.1");
@@ -123,6 +126,11 @@ describe("Studio's GitHub App", () => {
   it("hides a private repo from someone without access on GitHub", async () => {
     await expect(getRepository(actor("stranger"), "acme", "films")).rejects.toMatchObject({ status: 404 });
     await expect(getRepository(actor("nobody"), "acme", "films")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("lists a private repo's film folders only to people who can see it", async () => {
+    await expect(filmFolders(actor("reader"), "acme", "films", "main")).resolves.toEqual(["secret-launch"]);
+    await expect(filmFolders(actor("stranger"), "acme", "films", "main")).rejects.toMatchObject({ status: 404 });
   });
 
   it("says where to install the App when a repo doesn't have it", async () => {
