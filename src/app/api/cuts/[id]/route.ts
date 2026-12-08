@@ -1,9 +1,10 @@
 import {
   HttpError,
   requireActor,
-  requireProjectAccess,
+  requireWatchAccess,
   route,
 } from "@/server/http";
+import { isWatchableCut } from "@/server/projects";
 import { getVideoStorage } from "@/server/video-storage";
 import { cutDownloadBase, getVideoCut } from "@/server/videos";
 
@@ -32,10 +33,13 @@ export const GET = route(async (request, { params }: Context) => {
   const { id } = await params;
   const cut = await getVideoCut(id);
   if (!cut) throw new HttpError(404, "Video not found");
-  await requireProjectAccess(cut.projectId, actor, "view");
+  const { project, role } = await requireWatchAccess(cut.projectId, actor);
+  if (!role && !(await isWatchableCut(project, cut.id))) throw new HttpError(404, "Video not found");
+  const download = new URL(request.url).searchParams.has("download");
+  if (download && !role) throw new HttpError(403, "Ask the owner to add you to download this video");
   const range = byteRange(request.headers.get("range"), cut.size);
   // ?download=1 saves the file as "project-title-v3.mp4" instead of playing it.
-  const disposition = new URL(request.url).searchParams.has("download")
+  const disposition = download
     ? contentDisposition(`${await cutDownloadBase(cut)}.mp4`, "attachment")
     : contentDisposition(cut.name);
   const stream = await getVideoStorage().stream(cut.storageKey, range ?? undefined);

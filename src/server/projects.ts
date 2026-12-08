@@ -408,6 +408,65 @@ export async function getProjectSnapshot(projectId: string) {
   };
 }
 
+/** Link viewers see the active version's cuts only. An upload project without one shows its newest cut. Cuts come newest first. */
+export function watchableCuts<T extends { revisionId: string | null }>(
+  kind: string,
+  activeRevisionId: string | null,
+  cuts: T[],
+): T[] {
+  const active = cuts.filter((cut) => activeRevisionId && cut.revisionId === activeRevisionId);
+  if (active.length || kind !== "upload") return active;
+  return cuts.slice(0, 1);
+}
+
+/** True when a link viewer may play this cut. */
+export async function isWatchableCut(
+  project: { id: string; kind: string; activeRevisionId: string | null },
+  cutId: string,
+): Promise<boolean> {
+  const db = await getDb();
+  const cuts = await db
+    .select({ id: schema.videoCuts.id, revisionId: schema.videoCuts.revisionId })
+    .from(schema.videoCuts)
+    .where(eq(schema.videoCuts.projectId, project.id))
+    .orderBy(desc(schema.videoCuts.createdAt), desc(schema.videoCuts.id));
+  return watchableCuts(project.kind, project.activeRevisionId, cuts).some((cut) => cut.id === cutId);
+}
+
+/** What a link viewer gets: the title and what it takes to play the video. No repo, commits or people. */
+export async function getWatchSnapshot(projectId: string) {
+  const full = await getProjectSnapshot(projectId);
+  const active = full.revisions.find((revision) => revision.id === full.activeRevisionId);
+  return {
+    id: full.id,
+    title: full.title,
+    kind: full.kind,
+    repoOwner: null,
+    repoName: null,
+    repoBranch: null,
+    repoPath: null,
+    activeRevisionId: full.activeRevisionId,
+    revisions: active
+      ? [{ id: active.id, sha: "", branch: "", message: null, createdAt: active.createdAt }]
+      : [],
+    cuts: watchableCuts(full.kind, full.activeRevisionId, full.cuts).map((cut) => ({
+      ...cut,
+      hasCaptions: false,
+    })),
+    render: null,
+    renderEnabled: false,
+    linkAccess: true,
+  };
+}
+
+export async function setLinkAccess(projectId: string, linkAccess: boolean) {
+  const db = await getDb();
+  await db
+    .update(schema.projects)
+    .set({ linkAccess, updatedAt: new Date() })
+    .where(eq(schema.projects.id, projectId));
+}
+
 /** True when any of the paths is inside the project's folder. The top folder holds everything. */
 export function touchesFolder(paths: string[], folder: string): boolean {
   if (!folder) return true;

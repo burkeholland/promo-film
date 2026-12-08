@@ -4,9 +4,9 @@ import { closeDb, getDb, schema } from "@/server/db";
 import { seal, tokenHash } from "@/server/crypto";
 import { reconcileGitHubUser } from "@/server/github-auth";
 import { searchGitHubPeople } from "@/server/github-users";
-import { requireAdmin, requireProjectAccess, resolveApiToken, type Actor } from "@/server/http";
+import { requireAdmin, requireProjectAccess, requireWatchAccess, resolveApiToken, type Actor } from "@/server/http";
 import { addStudioPerson, setStudioRole } from "@/server/people";
-import { addProjectMember, createProject, removeProjectMember } from "@/server/projects";
+import { addProjectMember, createProject, removeProjectMember, setLinkAccess, watchableCuts } from "@/server/projects";
 
 vi.mock("@/auth", () => ({ auth: vi.fn(async () => null) }));
 
@@ -159,6 +159,33 @@ describe("project roles", () => {
     expect(invited).toMatchObject({ login: "diego", added: true });
     await removeProjectMember(projectId, invited.id);
     await expect(removeProjectMember(projectId, owner.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("lets signed-in strangers watch only while link access is on, and never agent keys", async () => {
+    const stranger = actor("proj-stranger");
+    await expect(requireWatchAccess(projectId, stranger)).rejects.toMatchObject({ status: 404 });
+    await setLinkAccess(projectId, true);
+    try {
+      await expect(requireWatchAccess(projectId, stranger)).resolves.toMatchObject({ role: null });
+      await expect(requireWatchAccess(projectId, actor("proj-viewer"))).resolves.toMatchObject({ role: "viewer" });
+      await expect(requireProjectAccess(projectId, stranger, "view")).rejects.toMatchObject({ status: 404 });
+      await expect(
+        requireWatchAccess(projectId, actor("proj-stranger", { tokenId: "t", scope: "full" })),
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(requireWatchAccess("proj_missing", stranger)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      await setLinkAccess(projectId, false);
+    }
+  });
+
+  it("shows link viewers only the active version's cuts", () => {
+    const cuts = [
+      { id: "new", revisionId: "r2" },
+      { id: "old", revisionId: "r1" },
+    ];
+    expect(watchableCuts("live", "r1", cuts).map((cut) => cut.id)).toEqual(["old"]);
+    expect(watchableCuts("live", "r3", cuts)).toEqual([]);
+    expect(watchableCuts("upload", "r3", cuts).map((cut) => cut.id)).toEqual(["new"]);
   });
 });
 

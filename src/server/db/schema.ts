@@ -66,6 +66,8 @@ export const projects = pgTable(
     repoPath: text("repo_path").notNull().default(""),
     activeRevisionId: text("active_revision_id"),
     webhookSecret: text("webhook_secret"),
+    // On: anyone signed in to Studio with the link can watch, read-only.
+    linkAccess: boolean("link_access").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },

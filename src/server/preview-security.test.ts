@@ -1,8 +1,9 @@
 import { once } from "node:events";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDb, getDb, schema } from "@/server/db";
 import { normalizePreviewPath } from "@/server/github";
-import { createProject } from "@/server/projects";
+import { createProject, setLinkAccess } from "@/server/projects";
 import { createPreviewCapability } from "@/server/preview-token";
 import { createPreviewServer, decodePreviewPath } from "../../server/preview-server";
 import type { Actor } from "@/server/http";
@@ -125,6 +126,25 @@ describe("isolated preview security", () => {
     });
     const response = await fetch(`${baseUrl}/v/${encodeURIComponent(capability)}/media/ignored-take.mp4`);
     expect(response.status).toBe(404);
+  });
+
+  it("lets a non-member watch only while link access is on", async () => {
+    const db = await getDb();
+    const [project] = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId));
+    const { capability: stranger } = createPreviewCapability({
+      projectId,
+      revisionId: project.activeRevisionId!,
+      userId: "preview-stranger",
+    });
+    const url = `${baseUrl}/v/${encodeURIComponent(stranger)}/film/edit.mjs`;
+    expect((await fetch(url)).status).toBe(403);
+    await setLinkAccess(projectId, true);
+    try {
+      expect((await fetch(url)).status).toBe(200);
+    } finally {
+      await setLinkAccess(projectId, false);
+    }
+    expect((await fetch(url)).status).toBe(403);
   });
 
 });
