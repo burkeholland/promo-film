@@ -36,21 +36,26 @@ OAuth callback URLs come from `PROMO_STUDIO_URL`: the app sets `AUTH_URL` to `<P
    `https://studio.example.com/api/auth/callback/github`. Anyone with a GitHub account can sign
    in. They see only projects they're invited to. Admins (the logins in `PROMO_ADMIN_LOGINS`,
    default `burkeholland`) choose who can create projects on the People screen at `/admin`.
-5. Add secrets through Azure Container Apps secret references or the approved secret store.
+   Sign-in asks for no scopes, so Studio never holds anyone's GitHub token.
+5. Create a GitHub App for repo access with Metadata: read and Contents: read and write (write
+   is only for removing a deleted project's folder), webhook off. Install it only on the repos
+   that hold videos and generate a private key. Studio still checks each person's own access:
+   they need read access on GitHub to open a private repo and write access to remove a folder.
+6. Add secrets through Azure Container Apps secret references or the approved secret store.
    Never commit credentials or put them in a shell command, image, or deployment parameter file.
-6. Configure the Container App with `NODE_ENV=production`, `PROMO_DEV_AUTH=0`,
+7. Configure the Container App with `NODE_ENV=production`, `PROMO_DEV_AUTH=0`,
    `PROMO_STUDIO_HOST=127.0.0.1`, `PROMO_PREVIEW_HOST=127.0.0.1`,
    `PROMO_GATEWAY_HOST=0.0.0.0`, `PORT=3000`, `PREVIEW_PORT=3001`, and `GATEWAY_PORT=8080`.
    Only the router listens on all interfaces; it forwards to the other two on loopback.
    Set the public URLs to the actual HTTPS origins.
-7. Set ingress target port 8080 and bind both custom domains to the app. Use HTTP readiness and
+8. Set ingress target port 8080 and bind both custom domains to the app. Use HTTP readiness and
    startup probes on port 8080, path `/api/health`: the router answers that path on any host
    (the probe uses the replica's IP) and it returns 503 while the database is unreachable. Use a
    TCP liveness probe on port 8080 so a short database outage does not restart the container. The
    image also has a matching Docker `HEALTHCHECK`. Verify `/api/health` on Studio, sign in as an admin,
    and verify a project preview from a browser. Confirm the preview request has no cookies or
    authorization header, and confirm the Studio session cookie is not sent to the preview hostname.
-8. Roll out first to a non-production environment. Keep the prior image digest available for
+9. Roll out first to a non-production environment. Keep the prior image digest available for
    rollback. Database migrations run automatically at application startup; review the migration
    SQL and take a database backup before the first production rollout.
 

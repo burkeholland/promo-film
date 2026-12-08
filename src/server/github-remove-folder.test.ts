@@ -1,8 +1,7 @@
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { seal } from "@/server/crypto";
-import { closeDb, getDb, schema } from "@/server/db";
+import { closeDb } from "@/server/db";
 import { removeRepoFolder } from "@/server/github";
 import type { Actor } from "@/server/http";
 
@@ -32,6 +31,8 @@ describe("removing a project's folder from GitHub", () => {
       calls.push({ method: request.method ?? "", url, body });
       const send = (status: number, value: unknown) =>
         response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+      const who = url.match(/\/collaborators\/([^/]+)\/permission/);
+      if (who) return send(200, { permission: who[1] === "folder-owner" ? "admin" : "read" });
       if (url.endsWith("/git/ref/heads%2Fmain") || url.endsWith("/git/ref/heads/main")) {
         return send(200, { object: { sha: "head" } });
       }
@@ -60,19 +61,14 @@ describe("removing a project's folder from GitHub", () => {
     const address = github.address();
     if (!address || typeof address === "string") throw new Error("fake GitHub did not listen");
     delete process.env.GITHUB_MOCK;
+    process.env.GITHUB_TOKEN = "token";
     process.env.GITHUB_API_URL = `http://127.0.0.1:${address.port}`;
-    const db = await getDb();
-    await db.insert(schema.users).values({
-      id: actor.id,
-      githubId: "gh-folder-owner",
-      login: actor.login,
-      githubToken: seal("token"),
-    });
   });
 
   afterAll(async () => {
     await new Promise<void>((resolve) => github.close(() => resolve()));
     delete process.env.GITHUB_API_URL;
+    delete process.env.GITHUB_TOKEN;
     await closeDb();
   });
 
@@ -97,6 +93,12 @@ describe("removing a project's folder from GitHub", () => {
   it("refuses the top folder and a folder that isn't there", async () => {
     await expect(removeRepoFolder(actor, { ...project, repoPath: "" }, "x")).rejects.toMatchObject({ status: 400 });
     await expect(removeRepoFolder(actor, { ...project, repoPath: "gone" }, "x")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("won't remove a folder for someone who can't write to the repo", async () => {
+    calls.length = 0;
+    await expect(removeRepoFolder({ ...actor, login: "viewer" }, project, "x")).rejects.toMatchObject({ status: 403 });
+    expect(calls.some((call) => call.method !== "GET")).toBe(false);
   });
 
   it("says plainly when GitHub won't take the commit", async () => {

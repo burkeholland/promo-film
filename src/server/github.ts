@@ -2,10 +2,8 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { Octokit } from "@octokit/rest";
-import { and, eq } from "drizzle-orm";
-import { getDb, schema } from "@/server/db";
-import { unseal } from "@/server/crypto";
 import { env } from "@/server/env";
+import { forgetToken, repoToken } from "@/server/github-app";
 import { HttpError, type Actor } from "@/server/http";
 
 export interface GitHubRepoSummary {
@@ -27,96 +25,56 @@ export interface GitHubRevision {
 export const MOCK_ROOT = path.join(process.cwd(), "testdata", "mock-repo");
 export const mockEnabled = () => process.env.GITHUB_MOCK === "1";
 
-/** Error code clients can match to send the person back through GitHub sign-in. */
-export const GITHUB_REAUTH = "github_reauth";
-
-/**
- * GitHub no longer accepts the saved sign-in (revoked, or never saved). 409 rather than 401 so
- * API clients don't mistake it for a bad Promo Studio key.
- */
-export function githubReauthError(whose: "self" | "owner" = "self") {
-  return new HttpError(
-    409,
-    whose === "self"
-      ? "Your GitHub sign-in has expired. Sign out of Promo Studio and sign in with GitHub again."
-      : "The project owner's GitHub sign-in has expired. They need to sign out of Promo Studio and sign in again.",
-    { code: GITHUB_REAUTH },
-  );
+/** GitHub turned the App's token down (uninstalled, or the key changed). The next call mints a new one. */
+function accessRevoked() {
+  return new HttpError(502, "GitHub turned down Studio's access. Try again, or check its GitHub App.");
 }
 
-export interface GitHubCredential {
-  token: string;
-  /** The stored sealed value, so a rejected token can be cleared without racing a new sign-in. */
-  sealed: string | null;
-}
-
-export async function githubCredentialFor(
-  userId: string,
-  whose: "self" | "owner" = "self",
-): Promise<GitHubCredential> {
-  const db = await getDb();
-  const [user] = await db
-    .select({ token: schema.users.githubToken })
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .limit(1);
-  if (user?.token) return { token: unseal(user.token), sealed: user.token };
-  // A shared server token is a local/test convenience only; production reads use the user's grant.
-  if (process.env.GITHUB_TOKEN && env().NODE_ENV !== "production") {
-    return { token: process.env.GITHUB_TOKEN, sealed: null };
-  }
-  if (mockEnabled()) return { token: "mock", sealed: null };
-  throw githubReauthError(whose);
-}
-
-/** The GitHub token used for a user's repository reads. */
-export async function githubTokenFor(userId: string): Promise<string> {
-  return (await githubCredentialFor(userId)).token;
-}
-
-/** Whether this user has a GitHub sign-in the studio can use. */
-export async function hasGitHubToken(userId: string): Promise<boolean> {
-  if (mockEnabled()) return true;
-  const db = await getDb();
-  const [user] = await db
-    .select({ token: schema.users.githubToken })
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .limit(1);
-  return Boolean(user?.token);
-}
-
-/**
- * GitHub answered 401 Bad credentials, so the saved token is dead (revoked by the person, or
- * pushed out by GitHub's per-app token limit). Forget it so the UI can ask for a new sign-in,
- * but only if it is still the same token we tried.
- */
-export async function forgetGitHubToken(userId: string, credential: GitHubCredential) {
-  if (!credential.sealed) return;
-  const db = await getDb();
-  await db
-    .update(schema.users)
-    .set({ githubToken: null })
-    .where(and(eq(schema.users.id, userId), eq(schema.users.githubToken, credential.sealed)));
-  console.warn(`[github] stored token for user ${userId} was rejected; asking them to sign in again`);
-}
-
-async function octokitFor(userId: string, whose: "self" | "owner" = "self"): Promise<Octokit> {
-  const credential = await githubCredentialFor(userId, whose);
-  const client = new Octokit({ auth: credential.token, baseUrl: env().GITHUB_API_URL });
+async function octokitFor(owner: string, repo: string): Promise<Octokit> {
+  const token = await repoToken(owner, repo);
+  const client = new Octokit({ auth: token, baseUrl: env().GITHUB_API_URL });
   client.hook.error("request", async (error) => {
     if ((error as { status?: number }).status === 401) {
-      await forgetGitHubToken(userId, credential);
-      throw githubReauthError(whose);
+      forgetToken(token);
+      throw accessRevoked();
     }
     throw error;
   });
   return client;
 }
 
-const isReauth = (error: unknown) =>
-  error instanceof HttpError && error.details?.code === GITHUB_REAUTH;
+const isRevoked = (error: unknown) => error instanceof HttpError && error.status === 502;
 
+/**
+ * The App can see the whole repo, so Studio checks the person's own GitHub access before acting
+ * for them: "read" for a private repo, "write" to change it.
+ */
+export async function requireRepoAccess(
+  actor: Actor,
+  owner: string,
+  repo: string,
+  level: "read" | "write",
+): Promise<void> {
+  if (mockEnabled()) return;
+  const client = await octokitFor(owner, repo);
+  let permission = "none";
+  try {
+    const { data } = await client.repos.getCollaboratorPermissionLevel({ owner, repo, username: actor.login });
+    permission = data.permission;
+  } catch (error) {
+    if (isRevoked(error)) throw error;
+    const status = (error as { status?: number }).status;
+    if (status !== 403 && status !== 404) throw error;
+  }
+  const allowed = level === "read" ? permission !== "none" : permission === "admin" || permission === "write";
+  if (!allowed) {
+    throw level === "read"
+      ? new HttpError(404, "Repository not found or not accessible")
+      : new HttpError(403, `Your GitHub account can't change ${owner}/${repo}`);
+  }
+}
+
+/** The repo, if Studio's App can reach it and the person can see it on GitHub themselves. */
 export async function getRepository(
   actor: Actor,
   owner: string,
@@ -132,10 +90,11 @@ export async function getRepository(
       private: true,
     };
   }
-  const client = await octokitFor(actor.id);
+  const client = await octokitFor(owner, repo);
+  let summary: GitHubRepoSummary;
   try {
     const { data } = await client.repos.get({ owner, repo });
-    return {
+    summary = {
       owner: data.owner.login,
       name: data.name,
       fullName: data.full_name,
@@ -149,6 +108,8 @@ export async function getRepository(
     }
     throw error;
   }
+  if (summary.private) await requireRepoAccess(actor, summary.owner, summary.name, "read");
+  return summary;
 }
 
 export async function branchRevision(
@@ -169,7 +130,7 @@ export async function branchRevision(
       committedAt: new Date("2026-01-01T00:00:00.000Z"),
     };
   }
-  const client = await octokitFor(actor.id);
+  const client = await octokitFor(owner, repo);
   try {
     const { data } = await client.repos.getBranch({ owner, repo, branch });
     const commit = data.commit.commit;
@@ -253,7 +214,7 @@ export async function commitRevision(
     return { sha, branch, message: null, author: actor.name ?? actor.login, committedAt: new Date() };
   }
   if (!project.repoOwner || !project.repoName) return null;
-  const client = await octokitFor(actor.id);
+  const client = await octokitFor(project.repoOwner, project.repoName);
   try {
     const { data } = await client.repos.getCommit({
       owner: project.repoOwner,
@@ -268,7 +229,7 @@ export async function commitRevision(
       committedAt: data.commit.author?.date ? new Date(data.commit.author.date) : null,
     };
   } catch (error) {
-    if (isReauth(error)) throw error;
+    if (isRevoked(error)) throw error;
     return null;
   }
 }
@@ -293,7 +254,7 @@ export async function changedPaths(
     return mocked === undefined ? null : mocked.split(",").filter(Boolean);
   }
   try {
-    const client = await octokitFor(actor.id);
+    const client = await octokitFor(owner, repo);
     const { data } = await client.repos.compareCommitsWithBasehead({
       owner,
       repo,
@@ -307,7 +268,7 @@ export async function changedPaths(
       file.previous_filename ? [file.filename, file.previous_filename] : [file.filename],
     );
   } catch (error) {
-    if (isReauth(error)) throw error;
+    if (isRevoked(error)) throw error;
     return null;
   }
 }
@@ -328,12 +289,12 @@ export async function filmFolders(
       .filter((entry) => entry.isFile())
       .map((entry) => path.relative(MOCK_ROOT, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
   } else {
-    const client = await octokitFor(actor.id);
+    const client = await octokitFor(owner, repo);
     try {
       const { data } = await client.git.getTree({ owner, repo, tree_sha: branch, recursive: "1" });
       files = data.tree.filter((item) => item.type === "blob" && item.path).map((item) => item.path!);
     } catch (error) {
-      if (isReauth(error)) throw error;
+      if (isRevoked(error)) throw error;
       return [];
     }
   }
@@ -356,9 +317,10 @@ export async function removeRepoFolder(
   if (!folder) throw new HttpError(400, "Studio won't remove the top folder of a repository");
   if (mockEnabled()) return "2".repeat(40);
   const { repoOwner: owner, repoName: repo, repoBranch: branch } = project;
-  const client = await octokitFor(actor.id);
+  await requireRepoAccess(actor, owner, repo, "write");
+  const client = await octokitFor(owner, repo);
   const denied = (error: unknown) => {
-    if (isReauth(error)) return error;
+    if (isRevoked(error)) return error;
     const status = (error as { status?: number }).status;
     if (status === 403 || status === 404) {
       return new HttpError(403, `Your GitHub account can't change ${owner}/${repo}@${branch}`);
@@ -388,7 +350,7 @@ export async function removeRepoFolder(
     await client.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha: created.sha, force: false });
     return created.sha;
   } catch (error) {
-    if (error instanceof HttpError && !isReauth(error)) throw error;
+    if (error instanceof HttpError && !isRevoked(error)) throw error;
     throw denied(error);
   }
 }
@@ -401,12 +363,12 @@ export async function commitExists(
   if (mockEnabled()) return /^[0-9a-f]{40}$/.test(sha);
   if (!project.repoOwner || !project.repoName) return false;
   if (!/^[0-9a-f]{40}$/.test(sha)) return false;
-  const client = await octokitFor(actor.id);
+  const client = await octokitFor(project.repoOwner, project.repoName);
   try {
     await client.repos.getCommit({ owner: project.repoOwner, repo: project.repoName, ref: sha });
     return true;
   } catch (error) {
-    if (isReauth(error)) throw error;
+    if (isRevoked(error)) throw error;
     return false;
   }
 }

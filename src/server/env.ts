@@ -34,6 +34,9 @@ const developmentEnv = z.object({
   PROMO_VIDEO_STORAGE: z.enum(["azure", "disk"]).optional(),
   GITHUB_API_URL: originSchema.default("https://api.github.com"),
   GITHUB_WEB_URL: originSchema.default("https://github.com"),
+  /** Studio's GitHub App, which does all repo work. The key is PEM (\n escapes ok) or base64. */
+  GITHUB_APP_ID: z.string().regex(/^\d+$/).optional(),
+  GITHUB_APP_PRIVATE_KEY: z.string().optional(),
   PROMO_REPO_CACHE_MB: z.coerce.number().int().min(0).max(4096).default(256),
   PROMO_REPO_DISK_CACHE_MB: z.coerce.number().int().min(0).max(65_536).default(512),
   PROMO_REPO_DISK_CACHE_DIR: z.string().optional(),
@@ -72,6 +75,8 @@ export function env(): AppEnv {
     PROMO_VIDEO_STORAGE: process.env.PROMO_VIDEO_STORAGE,
     GITHUB_API_URL: process.env.GITHUB_API_URL,
     GITHUB_WEB_URL: process.env.GITHUB_WEB_URL,
+    GITHUB_APP_ID: process.env.GITHUB_APP_ID,
+    GITHUB_APP_PRIVATE_KEY: process.env.GITHUB_APP_PRIVATE_KEY,
     PROMO_REPO_CACHE_MB: process.env.PROMO_REPO_CACHE_MB,
     PROMO_REPO_DISK_CACHE_MB: process.env.PROMO_REPO_DISK_CACHE_MB,
     PROMO_REPO_DISK_CACHE_DIR: process.env.PROMO_REPO_DISK_CACHE_DIR,

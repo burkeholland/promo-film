@@ -2,12 +2,8 @@ import { and, eq, ne } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import type { SiteRole } from "@/server/db/schema";
 import { env } from "@/server/env";
-import {
-  forgetGitHubToken,
-  githubCredentialFor,
-  githubReauthError,
-  mockEnabled,
-} from "@/server/github";
+import { mockEnabled } from "@/server/github";
+import { forgetToken, publicToken } from "@/server/github-app";
 import { HttpError, type Actor } from "@/server/http";
 
 export interface GitHubPerson {
@@ -21,8 +17,8 @@ const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/i;
 const SEARCH_TTL_MS = 5 * 60_000;
 const SEARCH_CACHE_MAX = 300;
 const searchCache = new Map<string, { expires: number; people: GitHubPerson[] }>();
-/** After GitHub says slow down, each person waits it out here instead of asking again. */
-const coolingDown = new Map<string, number>();
+/** After GitHub says slow down, everyone waits it out: all searches share the App's limit. */
+let coolingDownUntil = 0;
 
 export function cleanLogin(value: string): string {
   return value.trim().replace(/^@/, "").toLowerCase();
@@ -72,13 +68,13 @@ function retryAfterSeconds(response: Response): number | null {
   return 60;
 }
 
-async function githubGet(actor: Actor, pathAndQuery: string): Promise<Response> {
-  const credential = await githubCredentialFor(actor.id);
+async function githubGet(pathAndQuery: string): Promise<Response> {
+  const token = await publicToken();
   let response: Response;
   try {
     response = await fetch(`${env().GITHUB_API_URL}${pathAndQuery}`, {
       headers: {
-        Authorization: `Bearer ${credential.token}`,
+        Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "promo-film-studio",
@@ -90,22 +86,22 @@ async function githubGet(actor: Actor, pathAndQuery: string): Promise<Response> 
   }
   if (response.status === 401) {
     await response.body?.cancel();
-    await forgetGitHubToken(actor.id, credential);
-    throw githubReauthError();
+    forgetToken(token);
+    throw new HttpError(502, "GitHub turned down Studio's access. Try again.");
   }
   return response;
 }
 
-function checkCooldown(actor: Actor) {
-  const until = coolingDown.get(actor.id) ?? 0;
+function checkCooldown() {
+  const until = coolingDownUntil;
   if (until > Date.now()) throw rateLimited((until - Date.now()) / 1000);
 }
 
-async function readOrThrow(actor: Actor, response: Response) {
+async function readOrThrow(response: Response) {
   const wait = retryAfterSeconds(response);
   if (wait !== null) {
     await response.body?.cancel();
-    coolingDown.set(actor.id, Date.now() + Math.max(1, wait) * 1000);
+    coolingDownUntil = Date.now() + Math.max(1, wait) * 1000;
     throw rateLimited(wait);
   }
   if (!response.ok) {
@@ -137,13 +133,13 @@ export async function lookupGitHubPerson(actor: Actor, login: string): Promise<G
     const known = MOCK_CAST.find(([handle]) => handle === clean);
     return mockPerson(clean, known?.[1]);
   }
-  checkCooldown(actor);
-  const response = await githubGet(actor, `/users/${encodeURIComponent(clean)}`);
+  checkCooldown();
+  const response = await githubGet(`/users/${encodeURIComponent(clean)}`);
   if (response.status === 404) {
     await response.body?.cancel();
     return null;
   }
-  const user = (await readOrThrow(actor, response)) as GitHubUserJson;
+  const user = (await readOrThrow(response)) as GitHubUserJson;
   return user.type && user.type !== "User" ? null : toPerson(user);
 }
 
@@ -162,13 +158,13 @@ export async function searchGitHubPeople(actor: Actor, query: string): Promise<G
 
   const cached = searchCache.get(clean);
   if (cached && cached.expires > Date.now()) return cached.people;
-  checkCooldown(actor);
+  checkCooldown();
 
   const [exact, found] = await Promise.allSettled([
     lookupGitHubPerson(actor, clean),
-    githubGet(actor, `/search/users?q=${encodeURIComponent(`${clean} type:user`)}&per_page=8`).then(
+    githubGet(`/search/users?q=${encodeURIComponent(`${clean} type:user`)}&per_page=8`).then(
       async (response) =>
-        ((await readOrThrow(actor, response)) as { items?: GitHubUserJson[] }).items ?? [],
+        ((await readOrThrow(response)) as { items?: GitHubUserJson[] }).items ?? [],
     ),
   ]);
   if (found.status === "rejected" && !(exact.status === "fulfilled" && exact.value)) {
