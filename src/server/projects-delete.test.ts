@@ -90,4 +90,13 @@ describe("deleting a project", () => {
     expect(again.id).toBeTruthy();
     expect((await folderSuggestions(owner)).map((s) => s.repoPath)).not.toContain("videos/launch");
   });
+
+  it("keeps a folder that another person's project still uses", async () => {
+    const shared = { ...repo, repoBranch: "shared", repoPath: "videos/launch" };
+    const mine = await createProject(owner, { title: "Mine", kind: "live", ...shared });
+    await createProject(editor, { title: "Theirs", kind: "live", ...shared, repoOwner: "GitHub" });
+    await expect(deleteProject(owner, mine.id, { removeFolder: true })).rejects.toMatchObject({ status: 409 });
+    const db = await getDb();
+    expect(await db.select().from(schema.projects).where(eq(schema.projects.id, mine.id))).toHaveLength(1);
+  });
 });

@@ -154,6 +154,28 @@ export async function deleteProject(
       throw new HttpError(400, "This project has no GitHub folder");
     }
     if (!project.repoPath) throw new HttpError(400, "Studio won't remove the top folder of a repository");
+    const db = await getDb();
+    const folder = project.repoPath;
+    const [shared] = await db
+      .select({ id: schema.projects.id })
+      .from(schema.projects)
+      .where(
+        and(
+          ne(schema.projects.id, project.id),
+          eq(schema.projects.kind, "live"),
+          sql`lower(${schema.projects.repoOwner}) = ${project.repoOwner.toLowerCase()}`,
+          sql`lower(${schema.projects.repoName}) = ${project.repoName.toLowerCase()}`,
+          eq(schema.projects.repoBranch, project.repoBranch),
+          or(
+            eq(schema.projects.repoPath, folder),
+            sql`left(${schema.projects.repoPath}, ${folder.length + 1}) = ${`${folder}/`}`,
+          ),
+        ),
+      )
+      .limit(1);
+    if (shared) {
+      throw new HttpError(409, `Another Studio project uses the ${folder} folder, so it has to stay`);
+    }
     await removeRepoFolder(
       actor,
       {
