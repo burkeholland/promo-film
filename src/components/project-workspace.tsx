@@ -22,9 +22,11 @@ import {
   Download,
   Eye,
   FilmIcon,
+  Globe,
   History,
   LayoutGrid,
   Loader,
+  Lock,
   Maximize,
   RefreshCw,
   Settings,
@@ -32,7 +34,6 @@ import {
   TriangleAlert,
   Upload,
   UserPlus,
-  Users,
   Volume2,
   VolumeX,
   X,
@@ -67,6 +68,7 @@ import {
   api,
   Avatar,
   Brand,
+  CopyButton,
   Dialog,
   ErrorBanner,
   message,
@@ -114,6 +116,7 @@ type Project = {
   cuts: Cut[];
   render?: Render | null;
   renderEnabled?: boolean;
+  linkAccess?: boolean;
 };
 type Part = { start: number; length: number; scene: string };
 type PreviewState = {
@@ -221,7 +224,11 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const [captionAfter, setCaptionAfter] = useState("");
   const [view, setView] = useState<"feed" | "inbox">("feed");
   const [filter, setFilter] = useState<Filter>("ready");
-  const [dialog, setDialog] = useState<"people" | "versions" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"share" | "versions" | "delete" | null>(null);
+  // Signed in through "Anyone with the link": the video and nothing else.
+  const [watchOnly, setWatchOnly] = useState(false);
+  const watchRef = useRef(false);
+  const [savingAccess, setSavingAccess] = useState(false);
   const [captionsOn, setCaptionsOn] = useState(false);
   const playerRef = useRef<HTMLDivElement>(null);
   const [openNoteId, setOpenNoteId] = useState("");
@@ -264,11 +271,17 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const previewUrl = preview?.revisionId === revisionId ? preview.url : "";
 
   const loadProject = useCallback(async () => {
-    const data = await api<{ project: Project }>(`/api/projects/${projectId}`);
-    setProject(data.project);
-    setRevisionId((value) =>
-      !value || followLatest.current ? data.project.activeRevisionId : value,
+    const data = await api<{ project: Project; role: ProjectRole | null }>(
+      `/api/projects/${projectId}`,
     );
+    setProject(data.project);
+    if (data.role) setMyRole(data.role);
+    watchRef.current = !data.role;
+    setWatchOnly(!data.role);
+    setRevisionId((value) =>
+      !value || followLatest.current || !data.role ? data.project.activeRevisionId : value,
+    );
+    return data.role;
   }, [projectId]);
 
   const loadReview = useCallback(async () => {
@@ -323,7 +336,8 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   useEffect(() => {
     let active = true;
     void Promise.resolve()
-      .then(() => Promise.all([loadProject(), loadReview(), loadMembers()]))
+      .then(() => loadProject())
+      .then((role) => (role ? Promise.all([loadReview(), loadMembers()]) : undefined))
       .catch((reason) => {
         if (active) setLoadError(message(reason));
       });
@@ -334,10 +348,16 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
 
   useEffect(() => {
     const timer = setInterval(() => {
-      void Promise.all([loadProject(), loadReview()]).catch(() => {});
+      const wasWatching = watchRef.current;
+      void Promise.all([loadProject(), wasWatching ? null : loadReview()])
+        .then(([role]) =>
+          // Someone watching by link was just added: load what members see.
+          wasWatching && role ? Promise.all([loadReview(), loadMembers()]) : undefined,
+        )
+        .catch(() => {});
     }, 2500);
     return () => clearInterval(timer);
-  }, [loadProject, loadReview]);
+  }, [loadProject, loadReview, loadMembers]);
 
   // A render finishes on another machine: say so when its state changes under the poll.
   const lastRender = useRef<Render | null | undefined>(undefined);
@@ -446,7 +466,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   }, [channel, focusComposer]);
 
   useEffect(() => {
-    if (!revisionId) return;
+    if (!revisionId || watchOnly) return;
     let stopped = false;
     const beat = async () => {
       try {
@@ -473,7 +493,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [projectId, revisionId, sessionId]);
+  }, [projectId, revisionId, sessionId, watchOnly]);
 
   const sendPreview = useCallback(
     (type: string, detail: Record<string, unknown> = {}) => {
@@ -541,7 +561,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
         const step =
           (event.shiftKey ? 1 : 1 / FPS) * (event.key === "ArrowLeft" ? -1 : 1);
         seek(Math.max(0, Math.min(now.total || Infinity, now.time + step)));
-      } else if (event.key.toLowerCase() === "n") {
+      } else if (event.key.toLowerCase() === "n" && !watchRef.current) {
         event.preventDefault();
         sendPreview("studio:pause");
         focusComposer();
@@ -674,6 +694,23 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
       toast(`Removed ${member.login}`);
     } catch (reason) {
       toast(message(reason), "error");
+    }
+  }
+
+  async function setGeneralAccess(linkAccess: boolean) {
+    setSavingAccess(true);
+    try {
+      await api(`/api/projects/${projectId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ linkAccess }),
+      });
+      await loadProject();
+      toast(linkAccess ? "Anyone signed in with the link can watch" : "Only people added can open it");
+    } catch (reason) {
+      toast(message(reason), "error");
+    } finally {
+      setSavingAccess(false);
     }
   }
 
@@ -888,6 +925,8 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const rendering = project.render?.state === "queued" || project.render?.state === "running";
   const pinnable = (notes ?? []).filter((note) => note.status !== "done");
   const watching = watchingText(others);
+  const canShare = myRole === "owner" || myRole === "editor";
+  const shareLink = typeof window === "undefined" ? "" : `${window.location.origin}/projects/${project.id}`;
 
   return (
     <main className="ws">
@@ -915,11 +954,14 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
               setChecking(null);
               setCutId(cut.id);
             }}
-            onUpload={() => fileRef.current?.click()}
+            onUpload={watchOnly ? undefined : () => fileRef.current?.click()}
             rendering={rendering}
             onRender={
-              project.renderEnabled && myRole !== "viewer" ? () => void startRender() : undefined
+              project.renderEnabled && myRole !== "viewer" && !watchOnly
+                ? () => void startRender()
+                : undefined
             }
+            watchOnly={watchOnly}
           />
         </div>
         <div className="ws-people">
@@ -931,6 +973,16 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
               Uploading {upload.name} · {Math.round(upload.progress * 100)}%
             </span>
           ) : null}
+          {watchOnly ? null : (
+            <button
+              type="button"
+              className="btn btn-soft share-btn"
+              aria-haspopup="dialog"
+              onClick={() => setDialog("share")}
+            >
+              <UserPlus aria-hidden="true" /> Share
+            </button>
+          )}
           <div
             className="presence-stack"
             role="group"
@@ -942,10 +994,9 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
               extra={(close) => (
                 <ProjectItems
                   close={close}
-                  onConnect={() => setConnecting(true)}
-                  onPeople={() => setDialog("people")}
-                  onVersions={() => setDialog("versions")}
-                  onDelete={myRole === "owner" ? () => setDialog("delete") : undefined}
+                  onConnect={watchOnly ? undefined : () => setConnecting(true)}
+                  onVersions={watchOnly ? undefined : () => setDialog("versions")}
+                  onDelete={myRole === "owner" && !watchOnly ? () => setDialog("delete") : undefined}
                 />
               )}
             />
@@ -972,7 +1023,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
         </div>
       </header>
 
-      <div className="ws-main">
+      <div className={`ws-main${watchOnly ? " watch" : ""}`}>
         <section className="card stage-card" aria-label="Preview">
           {checkNote ? (
             <CheckView
@@ -1041,10 +1092,12 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                         <TriangleAlert className="lg" aria-hidden="true" />
                         <h2>Couldn&apos;t load the film</h2>
                         <p>{stageError}</p>
-                        <p>
-                          Check that this folder holds film/edit.mjs at{" "}
-                          {currentRevision?.sha.slice(0, 7)}.
-                        </p>
+                        {watchOnly ? null : (
+                          <p>
+                            Check that this folder holds film/edit.mjs at{" "}
+                            {currentRevision?.sha.slice(0, 7)}.
+                          </p>
+                        )}
                         <button
                           className="btn btn-outline btn-sm on-dark"
                           onClick={() => {
@@ -1063,13 +1116,17 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                       <div className="inner">
                         <FilmIcon className="lg" aria-hidden="true" />
                         <h2>No video yet</h2>
-                        <p>Upload an MP4 to start the review.</p>
-                        <button
-                          className="btn btn-outline btn-sm on-dark"
-                          onClick={() => fileRef.current?.click()}
-                        >
-                          <Upload aria-hidden="true" /> Upload MP4
-                        </button>
+                        {watchOnly ? null : (
+                          <>
+                            <p>Upload an MP4 to start the review.</p>
+                            <button
+                              className="btn btn-outline btn-sm on-dark"
+                              onClick={() => fileRef.current?.click()}
+                            >
+                              <Upload aria-hidden="true" /> Upload MP4
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   ) : null}
@@ -1077,15 +1134,17 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                     <div className="stage-top">
                       <span className="stage-tag">{shownCut.name}</span>
                       <div className="stage-actions">
-                        <a
-                          className="btn btn-sm stage-back"
-                          href={`/api/cuts/${shownCut.id}?download=1`}
-                          download
-                          aria-label="Download"
-                        >
-                          <Download aria-hidden="true" />
-                          <span className="stage-label">Download</span>
-                        </a>
+                        {watchOnly ? null : (
+                          <a
+                            className="btn btn-sm stage-back"
+                            href={`/api/cuts/${shownCut.id}?download=1`}
+                            download
+                            aria-label="Download"
+                          >
+                            <Download aria-hidden="true" />
+                            <span className="stage-label">Download</span>
+                          </a>
+                        )}
                         {shownCut.hasCaptions ? (
                           <a
                             className="btn btn-sm stage-back"
@@ -1170,6 +1229,11 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                   onOpen={openNote}
                 />
               ) : null}
+              {watchOnly ? (
+                <p className="watch-note muted">
+                  You can watch. To leave notes, ask the owner to add you.
+                </p>
+              ) : null}
             </>
           )}
           {fixToast ? (
@@ -1213,6 +1277,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
           ) : null}
         </section>
 
+        {watchOnly ? null : (
         <aside className="card notes-card" aria-label="Review">
           {openNote_ ? (
             <Thread
@@ -1341,6 +1406,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
             </>
           )}
         </aside>
+        )}
       </div>
 
       <input
@@ -1364,26 +1430,35 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
       >
         <AgentSetup project={{ id: project.id, title: project.title }} />
       </Dialog>
-      <Dialog open={dialog === "people"} onClose={() => setDialog(null)} title="People">
-        <div className="people">
+      <Dialog open={dialog === "share"} onClose={() => setDialog(null)} title={`Share ${project.title}`}>
+        <div className="people share">
+          {canShare ? (
+            <form className="add-person" onSubmit={addMember}>
+              <PeoplePicker
+                value={invitee}
+                onChange={setInvitee}
+                label="Add people"
+                exclude={members.map((member) => member.login)}
+              />
+              <select
+                className="select"
+                aria-label="Their role"
+                value={inviteRole}
+                onChange={(event) => setInviteRole(event.target.value as InviteRole)}
+              >
+                {INVITE_ROLES.filter((role) => myRole === "owner" || role !== "editor").map((role) => (
+                  <option key={role} value={role}>
+                    {ROLE_LABELS[role]}
+                  </option>
+                ))}
+              </select>
+              <button className="btn btn-primary" disabled={addingMember || !invitee} type="submit">
+                Add
+              </button>
+            </form>
+          ) : null}
           <section>
-            <h3 className="label">Here now</h3>
-            {people.map((person) => (
-              <div className="person" key={person.userId}>
-                <Avatar login={person.login} name={person.name} image={person.image} />
-                <span className="who">
-                  <strong>
-                    {person.name || person.login}
-                    {person.userId === user.id ? " (you)" : ""}
-                  </strong>
-                  <small>At {timecode(person.cutTime)}</small>
-                </span>
-                <span className="online" aria-label="Online" />
-              </div>
-            ))}
-          </section>
-          <section>
-            <h3 className="label">On this project</h3>
+            <h3 className="label">People with access</h3>
             {members.map((member) => (
               <div className="person" key={member.id}>
                 <Avatar login={member.login} name={member.name} image={member.image} />
@@ -1428,31 +1503,41 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
               </div>
             ))}
           </section>
-          {myRole === "owner" || myRole === "editor" ? (
-            <form className="add-person" onSubmit={addMember}>
-              <PeoplePicker
-                value={invitee}
-                onChange={setInvitee}
-                label="Invite someone"
-                exclude={members.map((member) => member.login)}
-              />
-              <select
-                className="select"
-                aria-label="Their role"
-                value={inviteRole}
-                onChange={(event) => setInviteRole(event.target.value as InviteRole)}
-              >
-                {INVITE_ROLES.filter((role) => myRole === "owner" || role !== "editor").map((role) => (
-                  <option key={role} value={role}>
-                    {ROLE_LABELS[role]}
-                  </option>
-                ))}
-              </select>
-              <button className="btn btn-primary" disabled={addingMember || !invitee} type="submit">
-                <UserPlus aria-hidden="true" /> Add
-              </button>
-            </form>
-          ) : null}
+          <section>
+            <h3 className="label" id="general-access">General access</h3>
+            <div className="person share-access">
+              <span className="share-icon" aria-hidden="true">
+                {project.linkAccess ? <Globe /> : <Lock />}
+              </span>
+              <span className="who">
+                {canShare ? (
+                  <select
+                    className="select share-select"
+                    aria-labelledby="general-access"
+                    value={project.linkAccess ? "link" : "people"}
+                    disabled={savingAccess}
+                    onChange={(event) => void setGeneralAccess(event.target.value === "link")}
+                  >
+                    <option value="people">Only people added</option>
+                    <option value="link">Anyone with the link</option>
+                  </select>
+                ) : (
+                  <strong>{project.linkAccess ? "Anyone with the link" : "Only people added"}</strong>
+                )}
+                <small>
+                  {project.linkAccess
+                    ? "Anyone signed in to Studio can watch. They can't leave notes."
+                    : "Only the people above can open it."}
+                </small>
+              </span>
+            </div>
+          </section>
+          <div className="share-foot">
+            <CopyButton value={shareLink} label="Copy link" className="btn btn-outline" />
+            <button type="button" className="btn btn-primary" onClick={() => setDialog(null)}>
+              Done
+            </button>
+          </div>
         </div>
       </Dialog>
       <Dialog
@@ -1709,14 +1794,16 @@ function CutsMenu({
   onUpload,
   onRender,
   rendering,
+  watchOnly = false,
 }: {
   cuts: Cut[];
   revisions: Revision[];
   playingId?: string;
   onPlay: (cut: Cut) => void;
-  onUpload: () => void;
+  onUpload?: () => void;
   onRender?: () => void;
   rendering: boolean;
+  watchOnly?: boolean;
 }) {
   const { open, setOpen, wrap, button, menuId } = useMenu();
   return (
@@ -1756,21 +1843,23 @@ function CutsMenu({
                     <strong>{cut.name}</strong>
                     <small>
                       v{version} · {megabytes(cut.size)}
-                      {revision ? ` · ${revision.sha.slice(0, 7)}` : ""}
+                      {revision?.sha ? ` · ${revision.sha.slice(0, 7)}` : ""}
                     </small>
                   </span>
                 </button>
-                <a
-                  className="menu-item cut-download"
-                  role="menuitem"
-                  href={`/api/cuts/${cut.id}?download=1`}
-                  download
-                  aria-label={`Download v${version}`}
-                  title="Download"
-                  onClick={() => setOpen(false)}
-                >
-                  <Download aria-hidden="true" />
-                </a>
+                {watchOnly ? null : (
+                  <a
+                    className="menu-item cut-download"
+                    role="menuitem"
+                    href={`/api/cuts/${cut.id}?download=1`}
+                    download
+                    aria-label={`Download v${version}`}
+                    title="Download"
+                    onClick={() => setOpen(false)}
+                  >
+                    <Download aria-hidden="true" />
+                  </a>
+                )}
               </div>
             );
           })}
@@ -1788,16 +1877,18 @@ function CutsMenu({
               <FilmIcon aria-hidden="true" /> {rendering ? "Rendering…" : "Render MP4"}
             </button>
           ) : null}
-          <button
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onUpload();
-            }}
-          >
-            <Upload aria-hidden="true" /> Upload MP4
-          </button>
+          {onUpload ? (
+            <button
+              className="menu-item"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onUpload();
+              }}
+            >
+              <Upload aria-hidden="true" /> Upload MP4
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -1807,14 +1898,12 @@ function CutsMenu({
 function ProjectItems({
   close,
   onConnect,
-  onPeople,
   onVersions,
   onDelete,
 }: {
   close: () => void;
-  onConnect: () => void;
-  onPeople: () => void;
-  onVersions: () => void;
+  onConnect?: () => void;
+  onVersions?: () => void;
   onDelete?: () => void;
 }) {
   const item = (text: string, icon: ReactNode, run: () => void) => (
@@ -1831,9 +1920,8 @@ function ProjectItems({
   );
   return (
     <>
-      {item("Connect agent", <Bot aria-hidden="true" />, onConnect)}
-      {item("People", <Users aria-hidden="true" />, onPeople)}
-      {item("Versions", <History aria-hidden="true" />, onVersions)}
+      {onConnect ? item("Connect agent", <Bot aria-hidden="true" />, onConnect) : null}
+      {onVersions ? item("Versions", <History aria-hidden="true" />, onVersions) : null}
       <Link className="menu-item" role="menuitem" href="/">
         <LayoutGrid aria-hidden="true" /> All projects
       </Link>

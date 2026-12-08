@@ -2,10 +2,11 @@ import { z } from "zod";
 import { env } from "@/server/env";
 import { createPreviewCapability } from "@/server/preview-token";
 import {
+  HttpError,
   json,
   requireActor,
-  requireProjectAccess,
   requireRevision,
+  requireWatchAccess,
   route,
 } from "@/server/http";
 
@@ -15,8 +16,12 @@ type Context = { params: Promise<{ id: string }> };
 export const POST = route(async (request, { params }: Context) => {
   const actor = await requireActor(request);
   const { id } = await params;
-  await requireProjectAccess(id, actor, "view");
+  const { project, role } = await requireWatchAccess(id, actor);
   const input = body.parse(await request.json());
+  // Link viewers only ever see the latest version.
+  if (!role && input.revisionId !== project.activeRevisionId) {
+    throw new HttpError(404, "Version not found");
+  }
   const revision = await requireRevision(id, input.revisionId);
   const { capability, expiresAt } = createPreviewCapability({
     projectId: id,

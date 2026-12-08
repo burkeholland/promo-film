@@ -78,7 +78,9 @@ async function revisionFor(
       ),
     )
     .limit(1);
-  if (!member.length) throw new HttpError(403, "Preview access expired");
+  // Link viewers can watch the latest version while "Anyone with the link" is on.
+  const linkViewer = row.project.linkAccess && row.project.activeRevisionId === row.revision.id;
+  if (!member.length && !linkViewer) throw new HttpError(403, "Preview access expired");
   return row;
 }
 

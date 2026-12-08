@@ -36,6 +36,13 @@
       "when": 1780000400000,
       "tag": "0004_renders",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1780000500000,
+      "tag": "0005_link_access",
+      "breakpoints": true
     }
   ]
 }

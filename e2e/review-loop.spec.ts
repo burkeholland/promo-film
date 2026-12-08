@@ -41,6 +41,16 @@ async function accountItem(page: Page, login: string, name: string) {
   await page.getByRole("menuitem", { name }).click();
 }
 
+/** Opens the project's Share dialog, retrying while the page is still hydrating. */
+async function openShare(page: Page, title: string) {
+  const dialog = page.getByRole("dialog", { name: `Share ${title}` });
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await page.getByRole("button", { name: "Share", exact: true }).click();
+    await expect(dialog).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  return dialog;
+}
+
 /** Picks a GitHub person in the type-ahead picker with the keyboard. */
 async function pickPerson(page: Page, label: string, login: string) {
   const box = page.getByRole("combobox", { name: label });
@@ -129,14 +139,15 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   });
   const projectId = await createLiveProject(owner.page);
 
-  // The owner invites the reviewer from the People dialog in the account menu.
-  await accountItem(owner.page, "burke", "People");
-  await pickPerson(owner.page, "Invite someone", "katie");
+  // The owner invites the reviewer from the Share dialog.
+  const share = await openShare(owner.page, "MCP launch film");
+  await expectAccessible(owner.page, "share dialog");
+  await pickPerson(owner.page, "Add people", "katie");
   await owner.page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(owner.page.getByText("Added katie as a reviewer")).toBeVisible();
-  await expect(owner.page.getByText("@katie")).toBeVisible();
+  await expect(share.getByText("@katie")).toBeVisible();
   await owner.page.keyboard.press("Escape");
-  await expect(owner.page.getByRole("dialog", { name: "People" })).toBeHidden();
+  await expect(share).toBeHidden();
   await reviewer.page.goto(`/projects/${projectId}`);
 
   const preview = owner.page.locator('iframe[title="MCP launch film live preview"]');
@@ -386,8 +397,8 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/projects\/proj_/);
   const projectId = page.url().split("/").pop()!;
-  await accountItem(page, "sara", "People");
-  await pickPerson(page, "Invite someone", "katie");
+  await openShare(page, "Lifecycle film");
+  await pickPerson(page, "Add people", "katie");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("Added katie as a reviewer")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -567,8 +578,8 @@ test("site roles: members can't create, admins grant creator, viewers can't comm
   // Now she can create a project and invite someone who can only watch.
   await member.page.reload();
   const projectId = await createLiveProject(member.page);
-  await accountItem(member.page, "maya", "People");
-  await pickPerson(member.page, "Invite someone", "nora");
+  await openShare(member.page, "MCP launch film");
+  await pickPerson(member.page, "Add people", "nora");
   await member.page.getByRole("combobox", { name: "Their role" }).selectOption("viewer");
   await member.page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(member.page.getByText("Added nora as a viewer")).toBeVisible();
@@ -659,6 +670,49 @@ test("the owner deletes a project and adds its folder back from the suggestions"
   ).toHaveCount(1);
 
   await owner.context.close();
+});
+
+test("anyone signed in with the link can watch, and nothing more", async ({ browser }) => {
+  const owner = await signIn(browser, "burke");
+  const projectId = await createLiveProject(owner.page, "share");
+  const guest = await signIn(browser, "lena");
+
+  // Off by default: a signed-in stranger can't open it.
+  await guest.page.goto(`/projects/${projectId}`);
+  await expect(guest.page.getByText("Couldn't open this project")).toBeVisible();
+
+  const share = await openShare(owner.page, "MCP launch film");
+  const access = share.getByRole("combobox", { name: "General access" });
+  await expect(access).toHaveValue("people");
+  await access.selectOption("link");
+  await expect(owner.page.getByText("Anyone signed in with the link can watch")).toBeVisible();
+  await expect(share.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await expectAccessible(owner.page, "share dialog with link access");
+  await owner.page.keyboard.press("Escape");
+
+  await guest.page.reload();
+  await expect(guest.page.locator('iframe[title="MCP launch film live preview"]')).toBeVisible();
+  await expect(guest.page.getByText("You can watch. To leave notes, ask the owner to add you.")).toBeVisible();
+  await expect(guest.page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+  await expect(guest.page.getByLabel("Add a note at this frame")).toHaveCount(0);
+  await expect(guest.page.getByText("github/promo-film")).toHaveCount(0);
+  await expect(guest.page.getByText("share", { exact: true })).toHaveCount(0);
+  await expectAccessible(guest.page, "watch-only view");
+  const snapshot = await (await guest.page.request.get(`/api/projects/${projectId}`)).json();
+  expect(snapshot.role).toBeNull();
+  expect(snapshot.project.repoOwner ?? null).toBeNull();
+  expect((await guest.page.request.get(`/api/projects/${projectId}/notes`)).status()).toBe(404);
+  expect((await guest.page.request.get(`/api/projects/${projectId}/members`)).status()).toBe(404);
+  const patch = await guest.page.request.patch(`/api/projects/${projectId}`, { data: { linkAccess: false } });
+  expect(patch.status()).toBe(404);
+
+  // Turned back off, the link stops working.
+  await (await openShare(owner.page, "MCP launch film")).getByRole("combobox", { name: "General access" }).selectOption("people");
+  await expect(owner.page.getByText("Only people added can open it")).toBeVisible();
+  await guest.page.reload();
+  await expect(guest.page.getByText("Couldn't open this project")).toBeVisible();
+
+  await Promise.all([owner.context.close(), guest.context.close()]);
 });
 
 test("a new person finds the getting-started guide", async ({ browser }) => {

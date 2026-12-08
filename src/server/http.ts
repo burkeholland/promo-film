@@ -166,6 +166,29 @@ export async function requireProjectAccess(
   return { project: row.project, role };
 }
 
+/**
+ * Who can play the video: members, plus anyone signed in to Studio in a browser while the
+ * owner has "Anyone with the link" on. Link viewers get `role: null` and nothing but the video.
+ */
+export async function requireWatchAccess(
+  projectId: string,
+  actor: Actor,
+): Promise<{ project: typeof schema.projects.$inferSelect; role: ProjectRole | null }> {
+  try {
+    return await requireProjectAccess(projectId, actor, "view");
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status !== 404 || actor.tokenId) throw error;
+    const db = await getDb();
+    const [project] = await db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.id, projectId))
+      .limit(1);
+    if (!project?.linkAccess) throw error;
+    return { project, role: null };
+  }
+}
+
 export async function requireRevision(projectId: string, revisionId: string) {
   const db = await getDb();
   const [revision] = await db

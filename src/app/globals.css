@@ -4130,11 +4130,75 @@ kbd {
   gap: 8px;
 }
 
-/* In the People dialog the add row sits at the bottom, so the results open upward. */
 .dialog .add-person .picker-list {
-  top: auto;
-  bottom: calc(100% + 6px);
   max-height: 240px;
+}
+
+/* Share */
+
+.share-btn {
+  height: 50px;
+  margin-right: 6px;
+  padding: 0 22px;
+  border-radius: 25px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.share-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.share-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--ink-2);
+}
+
+.share-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.person .select.share-select {
+  height: 34px;
+  margin: 0 0 2px -4px;
+  border: 0;
+  background-color: transparent;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.share-access small {
+  display: block;
+}
+
+.share-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/* With no notes card, the video takes the room the notes would. */
+.ws-main.watch {
+  --stage-w: min(100%, max(480px, calc((100dvh - 469px) * 16 / 9)));
+  width: 100%;
+  max-width: calc(max(480px, (100dvh - 469px) * 16 / 9) + 113px);
+  margin: 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.watch-note {
+  margin: 4px 4px 0;
+  font-size: 14px;
+  text-align: center;
 }
 
 .add-person .select {
@@ -4254,14 +4318,29 @@ kbd {
   .watching {
     display: none;
   }
+
+  .share-btn {
+    height: 44px;
+    padding: 0 18px;
+    font-size: 16px;
+  }
 }
 
 @media (max-width: 900px) {
-  .ws {
+  .ws,
+  .ws-main.watch {
     --stage-w: 100%;
+  }
+
+  .ws-main.watch {
+    max-width: none;
+  }
+
+  .ws {
     height: auto;
     min-height: 100dvh;
     grid-template-rows: auto auto;
+    align-content: start;
     overflow: visible;
   }
 
@@ -4390,6 +4469,10 @@ kbd {
   .timeline {
     margin-top: 18px;
     padding-bottom: 42px;
+  }
+
+  .watch-note {
+    margin-top: 16px;
   }
 
   .tl-pins {
