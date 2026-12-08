@@ -1,0 +1,43 @@
+name: Skill setup
+
+on:
+  pull_request:
+    paths: [scripts/setup.mjs, template/lib/edge.mjs, .github/workflows/skill-setup.yml]
+  push:
+    branches: [main]
+    paths: [scripts/setup.mjs, template/lib/edge.mjs, .github/workflows/skill-setup.yml]
+  workflow_dispatch:
+
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Windows 11 has winget; this runner image doesn't.
+      - name: Add winget
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-PSResource Microsoft.WinGet.Client -TrustRepository -Scope AllUsers
+            Import-Module Microsoft.WinGet.Client
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+      - name: Install what the skill needs
+        run: node scripts/setup.mjs
+      - name: Check again
+        run: node scripts/setup.mjs --check
+      - name: Use ffmpeg from a later command
+        shell: pwsh
+        run: |
+          if ($IsWindows) { $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path }
+          ffmpeg -version | Select-Object -First 1
