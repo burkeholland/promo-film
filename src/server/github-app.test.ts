@@ -46,6 +46,7 @@ describe("Studio's GitHub App", () => {
   let github: Server;
   let mints = 0;
   let liveToken = "inst-token-1";
+  let lateInstalled = false;
   const permissions: Record<string, string> = {
     reader: "read",
     stranger: "none",
@@ -102,6 +103,7 @@ describe("Studio's GitHub App", () => {
         });
       }
       if (url.startsWith("/installation/repositories")) {
+        const late = { name: "late", owner: { login: "acme" }, default_branch: "main", private: false };
         return send(200, {
           repositories: [
             {
@@ -110,7 +112,17 @@ describe("Studio's GitHub App", () => {
               default_branch: "main",
               private: true,
             },
+            ...(lateInstalled ? [late] : []),
           ],
+        });
+      }
+      if (url === "/repos/acme/late") {
+        return send(200, {
+          owner: { login: "acme" },
+          name: "late",
+          full_name: "acme/late",
+          default_branch: "main",
+          private: false,
         });
       }
       if (url.startsWith("/repos/acme/films/git/trees/main")) {
@@ -135,6 +147,7 @@ describe("Studio's GitHub App", () => {
     resetGitHubAppCache();
     mints = 0;
     liveToken = "inst-token-1";
+    lateInstalled = false;
   });
 
   afterAll(async () => {
@@ -172,6 +185,13 @@ describe("Studio's GitHub App", () => {
     const stranger = await newProjectOptions(actor("stranger"), 42);
     expect(stranger.repos).toEqual([]);
     expect(stranger.suggestions).toEqual([]);
+  });
+
+  it("opens a repo as soon as someone installs the App on it and comes back", async () => {
+    await expect(getRepository(actor("reader"), "acme", "late")).rejects.toMatchObject({ status: 404 });
+    lateInstalled = true;
+    await newProjectOptions(actor("reader"), 42);
+    await expect(getRepository(actor("reader"), "acme", "late")).resolves.toMatchObject({ name: "late" });
   });
 
   it("says where to install the App when a repo doesn't have it", async () => {

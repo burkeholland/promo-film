@@ -233,14 +233,19 @@ export function titleFromFolder(folder: string, repoName: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Repos Studio's App can reach that the person can see: their own install plus one GitHub just named. */
-async function installedRepos(actor: Actor, installationId?: number): Promise<InstalledRepo[]> {
-  const installs = [await accountInstallation(actor.login).catch(() => null)];
-  if (installationId && installs[0]?.id !== installationId) {
-    installs.push(await installationById(installationId).catch(() => null));
-  }
-  const found = await Promise.all(
-    installs.map(async (install) => {
+/**
+ * Repos Studio's App can reach that the person can see. `named` is the install GitHub just sent
+ * them back from; `account` is the App's install on their own account.
+ */
+async function installedRepos(
+  actor: Actor,
+  installationId?: number,
+): Promise<{ named: InstalledRepo[]; account: InstalledRepo[] }> {
+  const own = await accountInstallation(actor.login).catch(() => null);
+  const named =
+    installationId && own?.id !== installationId ? await installationById(installationId).catch(() => null) : null;
+  const [namedRepos, accountRepos] = await Promise.all(
+    [named, own].map(async (install) => {
       if (!install) return [];
       const repos = await installationRepos(install.id).catch(() => [] as InstalledRepo[]);
       if (install.account.toLowerCase() === actor.login.toLowerCase()) return repos;
@@ -259,7 +264,10 @@ async function installedRepos(actor: Actor, installationId?: number): Promise<In
       return checked.filter((repo): repo is InstalledRepo => repo !== null);
     }),
   );
-  return found.flat();
+  // Coming back from installing on their own account: those repos are the ones just picked.
+  return installationId && own?.id === installationId
+    ? { named: accountRepos, account: [] }
+    : { named: namedRepos, account: accountRepos };
 }
 
 export interface NewProjectOptions {
@@ -279,16 +287,17 @@ export async function newProjectOptions(actor: Actor, installationId?: number): 
   const taken = new Set(
     projects.map((p) => `${p.repoOwner}/${p.repoName}@${p.repoBranch}:${p.repoPath ?? ""}`),
   );
-  const installed = await installedRepos(actor, installationId);
+  const { named, account } = await installedRepos(actor, installationId);
+  // Scan the repos just installed first, then ones already in Studio, then the rest.
   const candidates = new Map<string, { owner: string; name: string; branch: string }>();
-  for (const repo of installed) {
-    const key = `${repo.owner}/${repo.name}@${repo.defaultBranch}`.toLowerCase();
-    candidates.set(key, { owner: repo.owner, name: repo.name, branch: repo.defaultBranch });
-  }
-  for (const p of projects) {
-    const key = `${p.repoOwner}/${p.repoName}@${p.repoBranch}`.toLowerCase();
-    if (!candidates.has(key)) candidates.set(key, { owner: p.repoOwner!, name: p.repoName!, branch: p.repoBranch! });
-  }
+  const add = (owner: string, name: string, branch: string) => {
+    const key = `${owner}/${name}@${branch}`.toLowerCase();
+    if (!candidates.has(key)) candidates.set(key, { owner, name, branch });
+  };
+  for (const repo of named) add(repo.owner, repo.name, repo.defaultBranch);
+  for (const p of projects) add(p.repoOwner!, p.repoName!, p.repoBranch!);
+  for (const repo of account) add(repo.owner, repo.name, repo.defaultBranch);
+  const installed = [...named, ...account];
   const found = await Promise.all(
     [...candidates.values()].slice(0, 8).map(async (repo) => {
       const folders = await filmFolders(actor, repo.owner, repo.name, repo.branch).catch(() => [] as string[]);

@@ -97,7 +97,8 @@ async function installationFor(owner: string, repo: string): Promise<number> {
   );
   if (response.status === 404) {
     await response.body?.cancel();
-    installations.set(key, { id: null, expires: Date.now() + 60_000 });
+    // Short, so someone who installs the App and tries again isn't turned away.
+    installations.set(key, { id: null, expires: Date.now() + 10_000 });
     throw await notInstalled(owner, repo);
   }
   if (!response.ok) {
@@ -238,14 +239,21 @@ export async function installationRepos(installation: number): Promise<Installed
       owner: { login: string };
       default_branch: string;
       private: boolean;
+      pushed_at?: string | null;
     }>;
   };
-  return body.repositories.map((repo) => ({
-    owner: repo.owner.login,
-    name: repo.name,
-    defaultBranch: repo.default_branch,
-    private: repo.private,
-  }));
+  const expires = Date.now() + INSTALLATION_TTL_MS;
+  for (const repo of body.repositories) {
+    installations.set(`${repo.owner.login}/${repo.name}`.toLowerCase(), { id: installation, expires });
+  }
+  return [...body.repositories]
+    .sort((a, b) => (b.pushed_at ?? "").localeCompare(a.pushed_at ?? ""))
+    .map((repo) => ({
+      owner: repo.owner.login,
+      name: repo.name,
+      defaultBranch: repo.default_branch,
+      private: repo.private,
+    }));
 }
 
 /** GitHub turned a token down (App uninstalled or key changed): ask again next time. */

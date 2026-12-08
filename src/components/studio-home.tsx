@@ -50,7 +50,6 @@ export function StudioHome({
 }
 
 function Home({ user, startNew, installation }: { user: User; startNew: boolean; installation?: number }) {
-  const router = useRouter();
   const canCreate = user.siteRole === "creator" || user.siteRole === "admin";
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -59,8 +58,9 @@ function Home({ user, startNew, installation }: { user: User; startNew: boolean;
   const toast = useToast();
 
   useEffect(() => {
-    if (startNew) router.replace("/");
-  }, [startNew, router]);
+    // Clear ?new=1&installation=… without a server round trip, which would drop the install.
+    if (startNew) window.history.replaceState(null, "", "/");
+  }, [startNew]);
 
   useEffect(() => {
     const note = sessionStorage.getItem("studio-toast");
