@@ -218,8 +218,9 @@ else if (CHECK || DRY) {
   report('Python packages', false, '', `${python.path} -m pip install ${PACKAGES.join(' ')}`);
 } else {
   toolsPython = setUpPackages();
+  const pipLine = `${python.path} -m pip install ${PACKAGES.join(' ')}`;
   report('Python packages', Boolean(toolsPython), toolsPython ? PACKAGES.join(', ') : '',
-    `${python.path} -m pip install ${PACKAGES.join(' ')}`);
+    failedCommand ? `It may need your password. Run this yourself, then run setup again:\n    ${failedCommand}\n  Or: ${pipLine}` : pipLine);
 }
 
 /** Tries each Python that has wheels; when none takes the packages, installs Python 3.12 and tries that. */
