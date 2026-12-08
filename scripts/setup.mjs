@@ -38,7 +38,8 @@ const has = (program, args = ['--version']) => run(program, args).ok;
 // winget and installers change PATH in the registry, not in this process.
 function refreshPath() {
   if (!WIN) return;
-  const { ok, out } = run('powershell', ['-NoProfile', '-Command',
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const { ok, out } = run(powershell, ['-NoProfile', '-Command',
     "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"]);
   if (ok && out) process.env.PATH = `${out};${process.env.PATH}`;
 }
@@ -53,6 +54,15 @@ function packageManager() {
 const PM = packageManager();
 const sudo = !WIN && process.getuid?.() !== 0 && has('sudo', ['-V']) ? ['sudo'] : [];
 let aptUpdated = false;
+
+// The shell that started this may predate an earlier install, so check against what Windows has now,
+// and remember the PATH that shell has to tell it when it is out of date.
+const INHERITED_PATH = process.env.PATH;
+refreshPath();
+const REFRESH = "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
+const withPath = (path) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^path$/i.test(key))), Path: path });
+const staleIn = (commands) => WIN && commands.some((command) =>
+  run('where', [command]).ok && !run('where', [command], { env: withPath(INHERITED_PATH) }).ok);
 
 /** Commands that install one thing with this system's package manager, or null when there is no way. */
 function installCommands(what) {
@@ -247,6 +257,8 @@ const missing = results.filter((result) => !result.ok);
 console.log('');
 if (gh && !signedIn) console.log('Note: run `gh auth login` before publishing to Studio.');
 if (!WIN) console.log('Note: the GitHub Copilot app kit draws in Segoe UI, a Windows font. Without it, text in those screens uses a fallback font and measures a little differently.');
+const stalePath = staleIn(['ffmpeg', 'ffprobe', 'git', 'gh']);
+if (stalePath) console.log(`Note: new programs aren't on this terminal's PATH yet. Until it restarts, start each PowerShell command with:\n  ${REFRESH};`);
 if (missing.length) {
   console.log(`${missing.length} missing:`);
   for (const { name, fix } of missing) console.log(`- ${name}: ${fix}`);

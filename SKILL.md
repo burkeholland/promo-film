@@ -164,7 +164,9 @@ It checks Node 22+, Edge (or another Chromium browser), ffmpeg, Python with fast
 numpy and matplotlib (an x64 Python on Windows on Arm, since faster-whisper has no Arm build),
 Git and the GitHub CLI. It installs what's missing with winget, Homebrew, apt or dnf, and takes
 a few seconds when nothing is. Its last line names the Python to use: use that one wherever a
-command below says `python`. If Node itself is missing or older than 22, install it with the
+command below says `python`. On Windows, if it says new programs aren't on the terminal's PATH
+yet, start every PowerShell command with the refresh line it prints until the app restarts.
+If Node itself is missing or older than 22, install it with the
 system's package manager first (`winget install OpenJS.NodeJS.LTS`, `brew install node`, or
 https://nodejs.org). If something still can't be installed, the script says what to do; tell
 the person, and keep building whatever doesn't need it.
