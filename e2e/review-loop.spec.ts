@@ -108,13 +108,15 @@ test("two users review a live film and an MCP agent resolves the note", async ({
   const reviewer = await signIn(browser, "katie");
   // The account menu follows the menu keyboard pattern.
   await owner.page.getByRole("button", { name: "Account: burke" }).click();
+  await expect(owner.page.getByRole("menuitem", { name: "Get started" })).toBeFocused();
+  await owner.page.keyboard.press("ArrowDown");
   await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
   await owner.page.keyboard.press("ArrowDown");
   await expect(owner.page.getByRole("menuitem", { name: "Admin" })).toBeFocused();
   await owner.page.keyboard.press("ArrowDown");
   await expect(owner.page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
   await owner.page.keyboard.press("ArrowDown");
-  await expect(owner.page.getByRole("menuitem", { name: "Agent keys" })).toBeFocused();
+  await expect(owner.page.getByRole("menuitem", { name: "Get started" })).toBeFocused();
   await owner.page.keyboard.press("Escape");
   await expect(owner.page.getByRole("button", { name: "Account: burke" })).toBeFocused();
   // The film loads a binary image from the commit and the take's recording through the preview.
@@ -657,4 +659,27 @@ test("the owner deletes a project and adds its folder back from the suggestions"
   ).toHaveCount(1);
 
   await owner.context.close();
+});
+
+test("a new person finds the getting-started guide", async ({ browser }) => {
+  const member = await signIn(browser, "theo");
+  await member.page.getByRole("link", { name: "New here? Get started" }).click();
+  await expect(member.page).toHaveURL("/start");
+  for (const step of ["Install the skill", "Make your first video", "Bring it into Studio", "Review it together"]) {
+    await expect(member.page.getByRole("heading", { name: step })).toBeVisible();
+  }
+  await expect(member.page.getByLabel("Skill install command")).toContainText("burkeholland/promo-film");
+  await expect(member.page.getByLabel("Publish command")).toHaveText("node publish.mjs");
+  await expect(member.page.getByText("Adding projects takes a creator account.")).toBeVisible();
+  await member.page.getByRole("button", { name: "Connect agent" }).click();
+  await expect(member.page.getByRole("dialog", { name: "Connect an AI agent" })).toBeVisible();
+  await member.page.keyboard.press("Escape");
+  await expectAccessible(member.page, "getting-started guide");
+  await member.context.close();
+
+  const admin = await signIn(browser, "burke");
+  await accountItem(admin.page, "burke", "Get started");
+  await expect(admin.page).toHaveURL("/start");
+  await expect(admin.page.getByText("Adding projects takes a creator account.")).toHaveCount(0);
+  await admin.context.close();
 });

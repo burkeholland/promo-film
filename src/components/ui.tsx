@@ -13,6 +13,7 @@ import {
 } from "react";
 import {
   Check,
+  CircleHelp,
   Copy,
   KeyRound,
   LogOut,
@@ -241,6 +242,9 @@ export function AccountMenu({
               <div className="menu-sep" role="separator" />
             </>
           ) : null}
+          <Link className="menu-item" role="menuitem" href="/start">
+            <CircleHelp aria-hidden="true" /> Get started
+          </Link>
           <Link className="menu-item" role="menuitem" href="/settings">
             <KeyRound aria-hidden="true" /> Agent keys
           </Link>
