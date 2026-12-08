@@ -197,7 +197,10 @@ async function api(method, path, { json, body, headers = {}, retry = true } = {}
     return api(method, path, { json, body, headers, retry: false });
   }
   const data = await response.json().catch(() => ({}));
-  if (data.code === 'github_reauth') fail(`${data.error} Open ${auth.studio}, sign out, sign in with GitHub, then run this again.`);
+  if (data.code === 'github_app_not_installed') {
+    fail(`Studio can't see ${owner}/${repo} yet. Add Studio's GitHub app to it at ${data.installUrl || auth.studio}`
+      + ` (choose "Only select repositories" and pick ${repo}), then run this again.`);
+  }
   if (!response.ok) fail(`${method} ${path}: ${data.error || response.statusText} (${response.status})`);
   return data;
 }

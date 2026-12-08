@@ -6,10 +6,8 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { env } from "@/server/env";
+import { forgetToken, repoToken } from "@/server/github-app";
 import {
-  forgetGitHubToken,
-  githubCredentialFor,
-  githubReauthError,
   isInside,
   mimeFor,
   mockEnabled,
@@ -239,14 +237,14 @@ async function fetchGitBlob(
     return null;
   }
   if (!project.repoOwner || !project.repoName) throw new HttpError(404, "Repository not linked");
-  const credential = await githubCredentialFor(project.ownerId, "owner");
+  const token = await repoToken(project.repoOwner!, project.repoName!);
   const url = `${env().GITHUB_API_URL}/repos/${encodeURIComponent(project.repoOwner)}/${encodeURIComponent(project.repoName)}/contents/${encodePath(fullPath)}?ref=${encodeURIComponent(sha)}`;
   let response: Response;
   try {
     response = await fetch(url, {
       headers: {
         Accept: "application/vnd.github.raw",
-        Authorization: `Bearer ${credential.token}`,
+        Authorization: `Bearer ${token}`,
         "User-Agent": "promo-film-studio",
         "X-GitHub-Api-Version": "2022-11-28",
       },
@@ -261,8 +259,8 @@ async function fetchGitBlob(
   }
   if (response.status === 401) {
     await response.body?.cancel();
-    await forgetGitHubToken(project.ownerId, credential);
-    throw githubReauthError("owner");
+    forgetToken(token);
+    throw new HttpError(502, "GitHub turned down Studio's access. Try again.");
   }
   if (response.status === 403) {
     await response.body?.cancel();
@@ -314,7 +312,7 @@ async function lfsDownload(project: PreviewProject, oid: string, size: number) {
   const key = `${project.repoOwner}/${project.repoName}/${oid}`.toLowerCase();
   const cached = lfsLinks.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached;
-  const credential = await githubCredentialFor(project.ownerId, "owner");
+  const token = await repoToken(project.repoOwner!, project.repoName!);
   let response: Response;
   try {
     response = await fetch(
@@ -324,7 +322,7 @@ async function lfsDownload(project: PreviewProject, oid: string, size: number) {
         headers: {
           Accept: "application/vnd.git-lfs+json",
           "Content-Type": "application/vnd.git-lfs+json",
-          Authorization: `Basic ${Buffer.from(`x-access-token:${credential.token}`).toString("base64")}`,
+          Authorization: `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
           "User-Agent": "promo-film-studio",
         },
         body: JSON.stringify({
@@ -340,8 +338,8 @@ async function lfsDownload(project: PreviewProject, oid: string, size: number) {
   }
   if (response.status === 401) {
     await response.body?.cancel();
-    await forgetGitHubToken(project.ownerId, credential);
-    throw githubReauthError("owner");
+    forgetToken(token);
+    throw new HttpError(502, "GitHub turned down Studio's access. Try again.");
   }
   if (response.status === 403 || response.status === 404) {
     await response.body?.cancel();
@@ -455,7 +453,7 @@ export async function listRepoFiles(
     return [...found].map(([file, size]) => ({ path: file, size })).sort((a, b) => a.path.localeCompare(b.path));
   }
   if (!project.repoOwner || !project.repoName) throw new HttpError(404, "Repository not linked");
-  const credential = await githubCredentialFor(project.ownerId, "owner");
+  const token = await repoToken(project.repoOwner!, project.repoName!);
   const tree = folder ? `${sha}:${encodePath(folder)}` : sha;
   let response: Response;
   try {
@@ -464,7 +462,7 @@ export async function listRepoFiles(
       {
         headers: {
           Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${credential.token}`,
+          Authorization: `Bearer ${token}`,
           "User-Agent": "promo-film-studio",
           "X-GitHub-Api-Version": "2022-11-28",
         },
@@ -476,8 +474,8 @@ export async function listRepoFiles(
   }
   if (response.status === 401) {
     await response.body?.cancel();
-    await forgetGitHubToken(project.ownerId, credential);
-    throw githubReauthError("owner");
+    forgetToken(token);
+    throw new HttpError(502, "GitHub turned down Studio's access. Try again.");
   }
   if (!response.ok) {
     await response.body?.cancel();

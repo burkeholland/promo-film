@@ -72,7 +72,8 @@ const providers = [
           clientId: config.AUTH_GITHUB_ID,
           clientSecret: config.AUTH_GITHUB_SECRET,
           authorization: {
-            params: { scope: "read:user user:email repo" },
+            // No scopes: sign-in only proves who someone is. Repo work goes through Studio's GitHub App.
+            params: { scope: "" },
           },
         }),
       ]
@@ -93,11 +94,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     async signIn({ account, profile, user, credentials }) {
       if (account?.provider === "dev") return Boolean(credentials?.login);
-      if (account?.provider !== "github" || !account.access_token || !profile) {
+      if (account?.provider !== "github" || !profile) {
         return false;
       }
       try {
-        const stored = await reconcileGitHubUser(profile as unknown as GitHubProfile, account.access_token);
+        const stored = await reconcileGitHubUser(profile as unknown as GitHubProfile);
         user.id = stored.id;
         user.name = stored.name;
         user.email = stored.email;

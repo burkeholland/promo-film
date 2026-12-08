@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
-import { seal } from "@/server/crypto";
 
 export interface GitHubProfile {
   id: string | number;
@@ -10,7 +9,7 @@ export interface GitHubProfile {
   avatar_url?: string | null;
 }
 
-export async function reconcileGitHubUser(profile: GitHubProfile, token: string) {
+export async function reconcileGitHubUser(profile: GitHubProfile) {
   const login = String(profile.login).trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9_-]{0,38})$/i.test(login)) {
     throw new Error("GitHub returned an invalid login");
@@ -22,7 +21,6 @@ export async function reconcileGitHubUser(profile: GitHubProfile, token: string)
     name: profile.name ?? login,
     email: profile.email ?? null,
     image: profile.avatar_url ?? `https://avatars.githubusercontent.com/u/${githubId}`,
-    githubToken: seal(token),
     lastSignInAt: new Date(),
     updatedAt: new Date(),
   };

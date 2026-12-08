@@ -7,12 +7,17 @@ import next from "next";
 import { createServer } from "node:http";
 import { parse } from "node:url";
 import { assertProductionEnvironment, env } from "@/server/env";
+import { appConfigured } from "@/server/github-app";
+import { retireStoredGitHubTokens } from "@/server/github-tokens";
 import { createIngressServer } from "./ingress";
 import { createPreviewServer } from "./preview-server";
 import { startRevisionPoll } from "./revision-poll";
 
 const config = env();
 assertProductionEnvironment(config);
+if (config.NODE_ENV === "production" && !appConfigured()) {
+  console.warn("[github] GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY aren't set, so Studio can't read any repo");
+}
 
 const dev = config.NODE_ENV !== "production";
 if (dev) {
@@ -66,6 +71,9 @@ console.log(`Promo Film Studio: ${config.PROMO_STUDIO_URL}`);
 console.log(`Isolated preview origin: ${config.PROMO_PREVIEW_URL}`);
 console.log(`Host router listening on ${gatewayHost}:${gatewayPort}`);
 const stopRevisionPoll = startRevisionPoll(config.PROMO_REVISION_POLL_SECONDS);
+retireStoredGitHubTokens().catch((error) =>
+  console.warn("[github] couldn't clear stored tokens", (error as Error).message),
+);
 
 async function shutdown(signal: string) {
   console.log(`Stopping Promo Film Studio (${signal})`);

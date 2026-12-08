@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Bot, CircleHelp, Clapperboard, Film, GitBranch, MessageSquare, Plus, Video } from "lucide-react";
+import { Bot, CircleHelp, Clapperboard, ExternalLink, Film, GitBranch, MessageSquare, Plus, Video } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
 import { ago, api, Dialog, ErrorBanner, message, ToastProvider, TopBar, useToast, type User } from "@/components/ui";
 
@@ -13,6 +13,12 @@ type Suggestion = {
   repoBranch: string;
   repoPath: string;
   title: string;
+};
+
+type NewProjectOptions = {
+  suggestions: Suggestion[];
+  repos: Array<{ owner: string; name: string }>;
+  installUrl: string | null;
 };
 
 type Project = {
@@ -27,21 +33,34 @@ type Project = {
   updatedAt: string;
 };
 
-export function StudioHome({ user }: { user: User }) {
+export function StudioHome({
+  user,
+  startNew = false,
+  installation,
+}: {
+  user: User;
+  startNew?: boolean;
+  installation?: number;
+}) {
   return (
     <ToastProvider>
-      <Home user={user} />
+      <Home user={user} startNew={startNew} installation={installation} />
     </ToastProvider>
   );
 }
 
-function Home({ user }: { user: User }) {
+function Home({ user, startNew, installation }: { user: User; startNew: boolean; installation?: number }) {
+  const canCreate = user.siteRole === "creator" || user.siteRole === "admin";
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startNew && canCreate);
   const [connecting, setConnecting] = useState(false);
   const toast = useToast();
-  const canCreate = user.siteRole === "creator" || user.siteRole === "admin";
+
+  useEffect(() => {
+    // Clear ?new=1&installation=… without a server round trip, which would drop the install.
+    if (startNew) window.history.replaceState(null, "", "/");
+  }, [startNew]);
 
   useEffect(() => {
     const note = sessionStorage.getItem("studio-toast");
@@ -132,7 +151,7 @@ function Home({ user }: { user: User }) {
         )}
       </main>
       <Dialog open={creating} onClose={() => setCreating(false)} title="New project">
-        <CreateProject />
+        <CreateProject installation={installation} />
       </Dialog>
       <Dialog
         open={connecting}
@@ -181,23 +200,25 @@ function ProjectCard({ project }: { project: Project }) {
   );
 }
 
-function CreateProject() {
+function CreateProject({ installation }: { installation?: number }) {
   const router = useRouter();
   const [kind, setKind] = useState<"live" | "upload">("live");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [needsInstall, setNeedsInstall] = useState(false);
+  const [options, setOptions] = useState<NewProjectOptions | null>(null);
   const [picked, setPicked] = useState<Suggestion | null>(null);
+  const suggestions = options?.suggestions ?? [];
 
   useEffect(() => {
     let live = true;
-    api<{ suggestions: Suggestion[] }>("/api/projects/suggestions")
-      .then((result) => live && setSuggestions(result.suggestions))
+    api<NewProjectOptions>(`/api/projects/suggestions${installation ? `?installation=${installation}` : ""}`)
+      .then((result) => live && setOptions(result))
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, []);
+  }, [installation]);
 
   const keyOf = (s: Suggestion) => `${s.repoOwner}/${s.repoName}@${s.repoBranch}:${s.repoPath}`;
 
@@ -206,6 +227,7 @@ function CreateProject() {
     const form = new FormData(event.currentTarget);
     setCreating(true);
     setError("");
+    setNeedsInstall(false);
     try {
       const result = await api<{ project: Project }>("/api/projects", {
         method: "POST",
@@ -221,7 +243,9 @@ function CreateProject() {
       });
       router.push(`/projects/${result.project.id}`);
     } catch (reason) {
-      setError(message(reason));
+      const missing = (reason as { code?: string }).code === "github_app_not_installed";
+      setNeedsInstall(missing);
+      setError(missing ? `Studio can't see ${form.get("repoOwner")}/${form.get("repoName")} yet.` : message(reason));
       setCreating(false);
     }
   }
@@ -236,6 +260,14 @@ function CreateProject() {
           MP4 only
         </button>
       </div>
+      {kind === "live" && options?.installUrl && !options.repos.length && !suggestions.length ? (
+        <div className="install-app">
+          <p>Studio reads your film from GitHub. Add Studio to the repo that holds it, then come back here.</p>
+          <a className="btn btn-outline" href={options.installUrl}>
+            <ExternalLink aria-hidden="true" /> Add Studio to a repo
+          </a>
+        </div>
+      ) : null}
       {kind === "live" && suggestions.length ? (
         <label className="field">
           <span>Pick a folder</span>
@@ -293,13 +325,33 @@ function CreateProject() {
               <input className="input" name="repoPath" placeholder="videos/launch" autoComplete="off" defaultValue={picked?.repoPath} />
             </label>
           </div>
-          <p className="hint">The folder must hold the project&apos;s film/edit.mjs.</p>
+          <p className="hint">
+            The folder must hold the project&apos;s film/edit.mjs.
+            {options?.installUrl && (options.repos.length || suggestions.length) ? (
+              <>
+                {" "}
+                Repo not here? <a href={options.installUrl}>Add Studio to it</a>.
+              </>
+            ) : null}
+          </p>
         </>
       ) : (
         <p className="hint">You&apos;ll upload the MP4 from the review page.</p>
       )}
       </div>
-      {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+      {error ? (
+        <ErrorBanner>
+          <span>
+            {error}
+            {needsInstall && options?.installUrl ? (
+              <>
+                {" "}
+                <a href={options.installUrl}>Add Studio to it on GitHub</a>, then try again.
+              </>
+            ) : null}
+          </span>
+        </ErrorBanner>
+      ) : null}
       <div className="dialog-foot">
         <button className="btn btn-primary" disabled={creating} type="submit">
           {creating ? "Creating…" : "Create project"}

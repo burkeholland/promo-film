@@ -159,9 +159,10 @@ your own GitHub login there to use it instead.
   http://127.0.0.1:3001. Nothing else to start.
 - **GitHub.** To try Studio without GitHub, uncomment `GITHUB_MOCK=1` in `.env`: every project
   reads a built-in sample film. To review your real repos, put the output of `gh auth token` in
-  `GITHUB_TOKEN`, or make a GitHub OAuth app with the callback
-  `http://localhost:3000/api/auth/callback/github` and set `AUTH_GITHUB_ID` and
-  `AUTH_GITHUB_SECRET`.
+  `GITHUB_TOKEN`, or set `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` for a GitHub App installed
+  on them. GitHub sign-in needs an OAuth app with the callback
+  `http://localhost:3000/api/auth/callback/github` in `AUTH_GITHUB_ID` and
+  `AUTH_GITHUB_SECRET`; it asks for no scopes.
 - **Agents (MCP).** In Studio, **Connect agent** makes a key and shows the MCP config to paste
   into your agent. It points at `http://localhost:3000/api/mcp`. For a stdio server instead, run
   `npm run mcp` with `PROMO_STUDIO_TOKEN` set to that key.

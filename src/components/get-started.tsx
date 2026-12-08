@@ -50,8 +50,9 @@ function Guide({ user }: { user: User }) {
             <p>From the video&apos;s folder:</p>
             <Code value={PUBLISH} label="Publish command" />
             <p>
-              It pushes the folder to your promo-videos repo and prints the Studio link. If the video is already on
-              GitHub, use New project on the home page instead.
+              It pushes the video to a private repo on your GitHub (promo-videos, unless you pick another) and prints
+              the Studio link. The first time, it asks you to add Studio to that repo: choose Only select repositories
+              and pick just that one. Already on GitHub? Use New project on the home page.
             </p>
             {canCreate ? null : (
               <p className="guide-hint">Adding projects takes a creator account. Ask a Studio admin for one.</p>
@@ -60,7 +61,8 @@ function Guide({ user }: { user: User }) {
           <Step n={4} title="Review it together">
             <p>
               Pin a note to any frame and assign it to Copilot or a teammate. Connect your agent and it picks up its
-              notes, fixes them and marks them ready for you to check.
+              notes, fixes them and marks them ready for you to check. Reviewers just sign in with GitHub. They
+              don&apos;t install anything.
             </p>
             <div>
               <button className="btn btn-outline" onClick={() => setConnecting(true)}>

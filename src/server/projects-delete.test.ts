@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb, schema } from "@/server/db";
-import { createProject, deleteProject, folderSuggestions } from "@/server/projects";
+import { createProject, deleteProject, newProjectOptions } from "@/server/projects";
 import { getVideoStorage } from "@/server/video-storage";
 import type { Actor } from "@/server/http";
 
@@ -83,12 +83,12 @@ describe("deleting a project", () => {
   });
 
   it("suggests film folders that have no project, so a deleted one can come back", async () => {
-    const titles = (await folderSuggestions(owner)).map((s) => `${s.repoPath}:${s.title}`);
+    const titles = (await newProjectOptions(owner)).suggestions.map((s) => `${s.repoPath}:${s.title}`);
     expect(titles).toContain("videos/launch:Launch");
     expect(titles.some((t) => t.startsWith(":"))).toBe(false);
     const again = await createProject(owner, { title: "Launch", kind: "live", ...repo, repoPath: "videos/launch" });
     expect(again.id).toBeTruthy();
-    expect((await folderSuggestions(owner)).map((s) => s.repoPath)).not.toContain("videos/launch");
+    expect((await newProjectOptions(owner)).suggestions.map((s) => s.repoPath)).not.toContain("videos/launch");
   });
 
   it("keeps a folder that another person's project still uses", async () => {

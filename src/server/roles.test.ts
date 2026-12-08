@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb, schema } from "@/server/db";
-import { seal, tokenHash } from "@/server/crypto";
+import { tokenHash } from "@/server/crypto";
 import { reconcileGitHubUser } from "@/server/github-auth";
 import { searchGitHubPeople } from "@/server/github-users";
 import { requireAdmin, requireProjectAccess, requireWatchAccess, resolveApiToken, type Actor } from "@/server/http";
@@ -27,17 +27,17 @@ const actor = (id: string, extra: Partial<Actor> = {}): Actor => ({
 
 async function addUser(id: string, siteRole: "member" | "creator" | "admin" = "member") {
   const db = await getDb();
-  await db.insert(schema.users).values({ id, githubId: `gh-${id}`, login: id, siteRole, githubToken: seal(`gho_${id}`) });
+  await db.insert(schema.users).values({ id, githubId: `gh-${id}`, login: id, siteRole });
 }
 
 describe("site roles", () => {
   it("keeps an admin-given role through sign-in and raises the server's admins", async () => {
     await addUser("roles-kept", "creator");
-    const user = await reconcileGitHubUser({ id: "gh-roles-kept", login: "roles-kept" }, "gho_new");
+    const user = await reconcileGitHubUser({ id: "gh-roles-kept", login: "roles-kept" });
     expect(user.siteRole).toBe("creator");
     expect(user.lastSignInAt).toBeInstanceOf(Date);
 
-    const admin = await reconcileGitHubUser({ id: 9001, login: "BurkeHolland" }, "gho_admin");
+    const admin = await reconcileGitHubUser({ id: 9001, login: "BurkeHolland" });
     const db = await getDb();
     await db.insert(schema.apiTokens).values({
       id: "roles-admin-token",
@@ -190,10 +190,14 @@ describe("project roles", () => {
 });
 
 describe("GitHub people search", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   it("puts the exact login first and reports rate limits with a wait time", async () => {
     await addUser("search-user");
+    vi.stubEnv("GITHUB_TOKEN", "test-token");
     const searcher = actor("search-user");
     vi.stubGlobal(
       "fetch",
