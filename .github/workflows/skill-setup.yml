@@ -1,0 +1,27 @@
+name: Skill setup
+
+on:
+  pull_request:
+    paths: [scripts/setup.mjs, template/lib/edge.mjs, .github/workflows/skill-setup.yml]
+  push:
+    branches: [main]
+    paths: [scripts/setup.mjs, template/lib/edge.mjs, .github/workflows/skill-setup.yml]
+  workflow_dispatch:
+
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install what the skill needs
+        run: node scripts/setup.mjs
+      - name: Check again
+        run: node scripts/setup.mjs --check

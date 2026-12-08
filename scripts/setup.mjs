@@ -1,0 +1,230 @@
+// Checks what the skill needs and installs anything missing.
+//
+//   node setup.mjs             check, and install what's missing
+//   node setup.mjs --check     check only
+//   node setup.mjs --dry-run   check, and print what it would install
+//
+// Needs: Node 22+, Microsoft Edge (or another Chromium browser), ffmpeg and ffprobe,
+// Python 3.9+ with faster-whisper, numpy and matplotlib, Git and the GitHub CLI.
+// Installs with winget on Windows, Homebrew on macOS, and apt or dnf on Linux.
+// On Windows on Arm, the Python must be x64: faster-whisper has no Arm build.
+// Exits 0 when everything is ready. The last line names the Python to run the tools with.
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { arch, platform } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { browserCandidates } from '../template/lib/edge.mjs';
+
+const { values } = parseArgs({ options: { check: { type: 'boolean' }, 'dry-run': { type: 'boolean' } } });
+const CHECK = values.check;
+const DRY = values['dry-run'];
+const SKILL = join(dirname(fileURLToPath(import.meta.url)), '..');
+const OS = platform();
+const WIN = OS === 'win32';
+// On Windows on Arm, os.arch() is x64 when Node itself is x64, so ask Windows.
+const ARM_WINDOWS = WIN && [process.env.PROCESSOR_ARCHITECTURE, process.env.PROCESSOR_ARCHITEW6432].includes('ARM64');
+const PACKAGES = ['faster-whisper', 'numpy', 'matplotlib'];
+const IMPORTS = 'import faster_whisper, numpy, matplotlib';
+
+function run(program, args = [], options = {}) {
+  const result = spawnSync(program, args, { encoding: 'utf8', windowsHide: true, ...options });
+  return { ok: result.status === 0, out: `${result.stdout ?? ''}${result.stderr ?? ''}`.trim(), error: result.error };
+}
+const has = (program, args = ['--version']) => run(program, args).ok;
+
+// winget and installers change PATH in the registry, not in this process.
+function refreshPath() {
+  if (!WIN) return;
+  const { ok, out } = run('powershell', ['-NoProfile', '-Command',
+    "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"]);
+  if (ok && out) process.env.PATH = `${out};${process.env.PATH}`;
+}
+
+function packageManager() {
+  if (WIN) return has('winget') ? 'winget' : null;
+  if (OS === 'darwin') return has('brew') ? 'brew' : null;
+  if (has('apt-get')) return 'apt';
+  if (has('dnf')) return 'dnf';
+  return null;
+}
+const PM = packageManager();
+const sudo = !WIN && process.getuid?.() !== 0 && has('sudo', ['-V']) ? ['sudo'] : [];
+let aptUpdated = false;
+
+/** Commands that install one thing with this system's package manager, or null when there is no way. */
+function installCommands(what) {
+  const ids = {
+    node: { winget: ['OpenJS.NodeJS.LTS'], brew: ['node'] },
+    browser: { winget: ['Microsoft.Edge'], brew: ['--cask', 'microsoft-edge'], apt: ['chromium'], dnf: ['chromium'] },
+    ffmpeg: { winget: ['Gyan.FFmpeg'], brew: ['ffmpeg'], apt: ['ffmpeg'], dnf: ['ffmpeg'] },
+    python: {
+      winget: ['Python.Python.3.12', ...(ARM_WINDOWS ? ['--architecture', 'x64'] : [])],
+      brew: ['python@3.12'], apt: ['python3', 'python3-pip', 'python3-venv'], dnf: ['python3', 'python3-pip'],
+    },
+    git: { winget: ['Git.Git'], brew: ['git'], apt: ['git'], dnf: ['git'] },
+    gh: { winget: ['GitHub.cli'], brew: ['gh'], apt: ['gh'], dnf: ['gh'] },
+  }[what]?.[PM];
+  if (!ids) return null;
+  if (PM === 'winget') {
+    const [id, ...rest] = ids;
+    return [['winget', ['install', '-e', '--id', id, ...rest, '--silent', '--accept-source-agreements', '--accept-package-agreements']]];
+  }
+  if (PM === 'brew') return [['brew', ['install', ...ids]]];
+  const env = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+  const as = (args) => (sudo.length ? ['sudo', args] : [args.shift(), args]);
+  const commands = [];
+  if (PM === 'apt' && !aptUpdated) commands.push([...as(['apt-get', 'update']), { env }]);
+  commands.push([...as([PM === 'apt' ? 'apt-get' : 'dnf', 'install', '-y', ...ids]), { env }]);
+  return commands;
+}
+
+/** Installs one thing. Returns true when the install commands ran cleanly. */
+function install(what, label) {
+  const commands = installCommands(what);
+  if (!commands) return false;
+  for (const [program, args, options] of commands) {
+    const line = [program, ...args].join(' ');
+    if (DRY) { console.log(`  would run: ${line}`); continue; }
+    console.log(`  installing ${label}: ${line}`);
+    const result = spawnSync(program, args, { stdio: 'inherit', windowsHide: true, ...options });
+    if (args.includes('update')) aptUpdated = true;
+    if (result.status !== 0) {
+      // winget exits non-zero when the newest version is already there.
+      if (program !== 'winget') return false;
+    }
+  }
+  refreshPath();
+  return !DRY;
+}
+
+const results = [];
+function report(name, ok, detail = '', fix = '') {
+  results.push({ name, ok, fix });
+  console.log(`${ok ? 'ok     ' : 'MISSING'}  ${name}${detail ? `  ${detail}` : ''}`);
+}
+
+/** Checks, installs when allowed and missing, then checks again. */
+function need(name, what, check, fix) {
+  let found = check();
+  if (!found && !CHECK) {
+    if (install(what, name)) found = check();
+    else if (!DRY && !installCommands(what)) fix = `${fix} (no package manager found to install it)`;
+  }
+  report(name, Boolean(found), typeof found === 'string' ? found : '', fix);
+  return found;
+}
+
+// Node: this script already runs on it, so only the version can be wrong.
+const nodeMajor = Number(process.versions.node.split('.')[0]);
+if (nodeMajor >= 22) report('Node', true, process.versions.node);
+else {
+  if (!CHECK) install('node', 'Node');
+  report('Node', false, process.versions.node,
+    'Install Node 22 or newer from https://nodejs.org, then open a new terminal and run this again.');
+}
+
+need('Browser', 'browser', () => browserCandidates().find((path) => existsSync(path)),
+  'Install Microsoft Edge, or set PROMO_FILM_BROWSER to another Chromium browser.');
+
+need('ffmpeg', 'ffmpeg', () => has('ffmpeg', ['-version']) && has('ffprobe', ['-version']) && 'ffmpeg and ffprobe',
+  'Install ffmpeg (with ffprobe) and put it on the PATH: https://ffmpeg.org/download.html');
+
+// Python: every install that can run the tools, best first.
+function pythons() {
+  const paths = [];
+  const venv = join(SKILL, '.venv', WIN ? 'Scripts/python.exe' : 'bin/python');
+  if (existsSync(venv)) paths.push(venv);
+  if (WIN) {
+    const listed = run('py', ['--list-paths']);
+    if (listed.ok) for (const line of listed.out.split(/\r?\n/)) {
+      const match = /([A-Za-z]:\\.*python\.exe)\s*$/i.exec(line);
+      if (match) paths.push(match[1]);
+    }
+    const where = run('where', ['python']);
+    if (where.ok) paths.push(...where.out.split(/\r?\n/).filter((path) => !/WindowsApps/i.test(path)));
+    const local = process.env.LOCALAPPDATA;
+    if (local) paths.push(join(local, 'Programs', 'Python', 'Python312', 'python.exe'));
+  } else {
+    paths.push('python3', 'python');
+  }
+  const seen = new Set();
+  const found = [];
+  for (const path of paths.map((path) => path.trim()).filter(Boolean)) {
+    if (seen.has(path.toLowerCase())) continue;
+    seen.add(path.toLowerCase());
+    // platform.machine() names the chip, not the build, under emulation; sysconfig names the build.
+    const probe = run(path, ['-c', 'import sys, sysconfig; print(sys.version_info[0], sys.version_info[1], sysconfig.get_platform())']);
+    if (!probe.ok) continue;
+    const [major, minor, machine] = probe.out.split(/\s+/);
+    if (Number(major) !== 3 || Number(minor) < 9) continue;
+    if (ARM_WINDOWS && machine !== 'win-amd64') continue;
+    found.push({ path, version: `${major}.${minor}`, machine, ready: run(path, ['-c', IMPORTS]).ok });
+  }
+  return found.sort((a, b) => Number(b.ready) - Number(a.ready) || Number(b.version.split('.')[1]) - Number(a.version.split('.')[1]));
+}
+
+const pythonFix = ARM_WINDOWS
+  ? 'Install an x64 Python 3.12 from https://www.python.org/downloads/windows/ (faster-whisper has no Arm build).'
+  : 'Install Python 3.9 or newer from https://www.python.org/downloads/';
+const python = need('Python', 'python', () => {
+  const best = pythons()[0];
+  return best && `${best.version} ${best.machine}  ${best.path}`;
+}, pythonFix) ? pythons()[0] : null;
+
+let toolsPython = python?.path;
+if (!python) report('Python packages', false, '', 'Install Python first.');
+else if (python.ready) report('Python packages', true, PACKAGES.join(', '));
+else if (CHECK || DRY) {
+  if (DRY) console.log(`  would run: ${python.path} -m pip install ${PACKAGES.join(' ')}`);
+  report('Python packages', false, '', `${python.path} -m pip install ${PACKAGES.join(' ')}`);
+} else {
+  toolsPython = installPackages(python.path);
+  report('Python packages', Boolean(toolsPython), toolsPython ? PACKAGES.join(', ') : '',
+    `${python.path} -m pip install ${PACKAGES.join(' ')}`);
+}
+
+/** pip install into that Python; where the system Python is locked, into a venv in the skill folder. */
+function installPackages(path) {
+  const pip = (py) => {
+    console.log(`  installing Python packages: ${py} -m pip install ${PACKAGES.join(' ')}`);
+    let result = run(py, ['-m', 'pip', 'install', '--disable-pip-version-check', ...PACKAGES]);
+    // Some company networks only reach package sites through the gh-detour proxy.
+    if (!result.ok && !/externally-managed/i.test(result.out) && has('gh', ['detour', 'state'])) {
+      result = run('gh', ['detour', 'run', '--', py, '-m', 'pip', 'install', '--disable-pip-version-check', ...PACKAGES]);
+    }
+    return result;
+  };
+  let result = pip(path);
+  if (result.ok && run(path, ['-c', IMPORTS]).ok) return path;
+  if (/externally-managed|No module named pip/i.test(result.out)) {
+    const venvDir = join(SKILL, '.venv');
+    console.log(`  this Python is managed by the system, so making ${venvDir}`);
+    if (run(path, ['-m', 'venv', venvDir]).ok) {
+      const venv = join(venvDir, WIN ? 'Scripts/python.exe' : 'bin/python');
+      result = pip(venv);
+      if (result.ok && run(venv, ['-c', IMPORTS]).ok) return venv;
+    }
+  }
+  console.log(result.out.split(/\r?\n/).slice(-8).join('\n'));
+  return null;
+}
+
+need('Git', 'git', () => has('git') && run('git', ['--version']).out.replace('git version ', ''),
+  'Install Git: https://git-scm.com/downloads');
+
+const gh = need('GitHub CLI', 'gh', () => has('gh') && (run('gh', ['auth', 'status']).ok ? 'signed in' : 'not signed in'),
+  'Install the GitHub CLI: https://cli.github.com');
+const signedIn = gh === 'signed in';
+
+const missing = results.filter((result) => !result.ok);
+console.log('');
+if (gh && !signedIn) console.log('Note: run `gh auth login` before publishing to Studio.');
+if (!WIN) console.log('Note: the GitHub Copilot app kit draws in Segoe UI, a Windows font. Without it, text in those screens uses a fallback font and measures a little differently.');
+if (missing.length) {
+  console.log(`${missing.length} missing:`);
+  for (const { name, fix } of missing) console.log(`- ${name}: ${fix}`);
+  process.exit(1);
+}
+console.log(`Ready. Run the Python tools with: ${/\s/.test(toolsPython) ? `"${toolsPython}"` : toolsPython}`);
