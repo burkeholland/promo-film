@@ -21,16 +21,25 @@ Built and used on Windows. Commands below work in PowerShell.
 
 ### What you need
 
-- Node 22 or newer
-- Microsoft Edge (the renderer drives the installed browser)
-- ffmpeg and ffprobe on the PATH
-- Python 3 with `pip install faster-whisper numpy matplotlib`. On Windows on Arm, use an x64 Python;
-  faster-whisper has no Arm build.
-- Git, and the GitHub CLI (`gh`) signed in, to publish to Studio
+Just Git and Node 22 or newer. The skill sets up the rest itself: the first thing it does is
+run `scripts/setup.mjs`, which checks for and installs what's missing:
 
-On a machine that blocks the public package registries, put `gh detour run --` in front of
-every install (`gh detour run -- pip install ...`, `gh detour run -- npm ci`) so it goes
-through the company package proxy.
+- Microsoft Edge (or another Chromium browser; the renderer drives the installed browser)
+- ffmpeg and ffprobe
+- Python 3 with faster-whisper, numpy and matplotlib (an x64 Python on Windows on Arm, since
+  faster-whisper has no Arm build; when the system Python won't take packages it makes a
+  `.venv` in the skill folder)
+- the GitHub CLI (`gh`), which you sign in to before publishing to Studio
+
+It uses winget, Homebrew, apt or dnf. To see what's there without installing anything:
+
+```
+node "$HOME/.copilot/skills/promo-film/scripts/setup.mjs" --check
+```
+
+The kit draws the app with Segoe UI, so stills on macOS and Linux can measure text slightly
+differently unless those fonts are installed. On a machine that blocks the public package
+registries, the script sends pip through `gh detour` when it's installed.
 
 ### Install
 

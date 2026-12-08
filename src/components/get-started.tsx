@@ -5,7 +5,6 @@ import { Bot } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
 import { CopyButton, Dialog, ToastProvider, TopBar, type User } from "@/components/ui";
 
-const PIP = "pip install faster-whisper numpy matplotlib";
 const CLONE = `git clone https://github.com/burkeholland/promo-film "$HOME/.copilot/skills/promo-film"`;
 const ASK = "/promo-film Make a promo video from this talk track and these screenshots.";
 const PUBLISH = "node publish.mjs";
@@ -35,16 +34,11 @@ function Guide({ user }: { user: User }) {
         </div>
         <div className="guide steps">
           <Step n={1} title="Install the skill">
-            <p>
-              You need Node 22 or newer, Microsoft Edge, ffmpeg, Git and the GitHub CLI signed in. Add the Python
-              packages:
-            </p>
-            <Code value={PIP} label="Python packages" />
-            <p>Then clone the skill into your skills folder:</p>
+            <p>Clone it into your Copilot skills folder:</p>
             <Code value={CLONE} label="Skill install command" />
-            <p className="guide-hint">
-              On Windows on Arm, use an x64 Python. If your laptop blocks package sites, put{" "}
-              <code>gh detour run --</code> in front of <code>pip</code>.
+            <p>
+              That&apos;s it. The first time you use it, the skill checks for what it needs (Node, a browser, ffmpeg,
+              Python and the GitHub CLI) and installs anything missing.
             </p>
           </Step>
           <Step n={2} title="Make your first video">

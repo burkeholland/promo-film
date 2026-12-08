@@ -154,13 +154,28 @@ Each of these cost a round of review, or a day, the first time.
 
 ### 0. Start
 
+First, every time, check the tools the skill needs and install whatever is missing:
+
+```
+node SKILL/scripts/setup.mjs
+```
+
+It checks Node 22+, Edge (or another Chromium browser), ffmpeg, Python with faster-whisper,
+numpy and matplotlib (an x64 Python on Windows on Arm, since faster-whisper has no Arm build),
+Git and the GitHub CLI. It installs what's missing with winget, Homebrew, apt or dnf, and takes
+a few seconds when nothing is. Its last line names the Python to use: use that one wherever a
+command below says `python`. If Node itself is missing or older than 22, install it with the
+system's package manager first (`winget install OpenJS.NodeJS.LTS`, `brew install node`, or
+https://nodejs.org). If something still can't be installed, the script says what to do; tell
+the person, and keep building whatever doesn't need it.
+
+Then make the project:
+
 ```
 node SKILL/scripts/new-project.mjs <folder> --name <video-name>
 ```
 
-Copies the whole toolkit (`SKILL/template`) so the project stands alone. Needs Node 22+,
-Microsoft Edge, ffmpeg, and Python with `pip install faster-whisper numpy matplotlib` (the
-transcript and the sound tools). On Windows on Arm, use the x64 Python: faster-whisper has no Arm build.
+Copies the whole toolkit (`SKILL/template`) so the project stands alone.
 
 ### 1. Take in the material (no stops)
 

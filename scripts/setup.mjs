@@ -11,7 +11,7 @@
 // Exits 0 when everything is ready. The last line names the Python to run the tools with.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { arch, platform } from 'node:os';
+import { platform } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -27,6 +27,7 @@ const WIN = OS === 'win32';
 const ARM_WINDOWS = WIN && [process.env.PROCESSOR_ARCHITECTURE, process.env.PROCESSOR_ARCHITEW6432].includes('ARM64');
 const PACKAGES = ['faster-whisper', 'numpy', 'matplotlib'];
 const IMPORTS = 'import faster_whisper, numpy, matplotlib';
+const NEWEST_WITH_WHEELS = 13;
 
 function run(program, args = [], options = {}) {
   const result = spawnSync(program, args, { encoding: 'utf8', windowsHide: true, ...options });
@@ -146,8 +147,10 @@ function pythons() {
     if (where.ok) paths.push(...where.out.split(/\r?\n/).filter((path) => !/WindowsApps/i.test(path)));
     const local = process.env.LOCALAPPDATA;
     if (local) paths.push(join(local, 'Programs', 'Python', 'Python312', 'python.exe'));
+    if (process.env.ProgramFiles) paths.push(join(process.env.ProgramFiles, 'Python312', 'python.exe'));
   } else {
-    paths.push('python3', 'python');
+    paths.push('python3', 'python', 'python3.13', 'python3.12', 'python3.11', 'python3.10',
+      '/opt/homebrew/bin/python3.12', '/usr/local/bin/python3.12');
   }
   const seen = new Set();
   const found = [];
@@ -162,7 +165,11 @@ function pythons() {
     if (ARM_WINDOWS && machine !== 'win-amd64') continue;
     found.push({ path, version: `${major}.${minor}`, machine, ready: run(path, ['-c', IMPORTS]).ok });
   }
-  return found.sort((a, b) => Number(b.ready) - Number(a.ready) || Number(b.version.split('.')[1]) - Number(a.version.split('.')[1]));
+  // Ready ones first, then the versions faster-whisper has wheels for, newest first.
+  // A brand-new Python often has no wheels yet, and building them needs a compiler.
+  const minor = (python) => Number(python.version.split('.')[1]);
+  const wheels = (python) => Number(minor(python) <= NEWEST_WITH_WHEELS);
+  return found.sort((a, b) => Number(b.ready) - Number(a.ready) || wheels(b) - wheels(a) || minor(b) - minor(a));
 }
 
 const pythonFix = ARM_WINDOWS
@@ -180,9 +187,27 @@ else if (CHECK || DRY) {
   if (DRY) console.log(`  would run: ${python.path} -m pip install ${PACKAGES.join(' ')}`);
   report('Python packages', false, '', `${python.path} -m pip install ${PACKAGES.join(' ')}`);
 } else {
-  toolsPython = installPackages(python.path);
+  toolsPython = setUpPackages();
   report('Python packages', Boolean(toolsPython), toolsPython ? PACKAGES.join(', ') : '',
     `${python.path} -m pip install ${PACKAGES.join(' ')}`);
+}
+
+/** Tries each Python that has wheels; when none takes the packages, installs Python 3.12 and tries that. */
+function setUpPackages() {
+  const tried = new Set();
+  const attempt = (candidates) => {
+    for (const candidate of candidates) {
+      if (tried.has(candidate.path.toLowerCase())) continue;
+      tried.add(candidate.path.toLowerCase());
+      const ready = installPackages(candidate.path);
+      if (ready) return ready;
+    }
+    return null;
+  };
+  const withWheels = (candidate) => Number(candidate.version.split('.')[1]) <= NEWEST_WITH_WHEELS;
+  return attempt(pythons().filter(withWheels))
+    ?? (install('python', 'Python 3.12') ? attempt(pythons().filter(withWheels)) : null)
+    ?? attempt(pythons());
 }
 
 /** pip install into that Python; where the system Python is locked, into a venv in the skill folder. */
