@@ -37,10 +37,13 @@ OAuth callback URLs come from `PROMO_STUDIO_URL`: the app sets `AUTH_URL` to `<P
    in. They see only projects they're invited to. Admins (the logins in `PROMO_ADMIN_LOGINS`,
    default `burkeholland`) choose who can create projects on the People screen at `/admin`.
    Sign-in asks for no scopes, so Studio never holds anyone's GitHub token.
-5. Create a GitHub App for repo access with Metadata: read and Contents: read and write (write
-   is only for removing a deleted project's folder), webhook off. Install it only on the repos
-   that hold videos and generate a private key. Studio still checks each person's own access:
-   they need read access on GitHub to open a private repo and write access to remove a folder.
+5. Create a public GitHub App for repo access with Metadata: read and Contents: read and write
+   (write is only for removing a deleted project's folder), webhook off, and Setup URL
+   `https://studio.example.com/new` with "Redirect on update" on. Generate a private key. Each
+   person who makes videos installs it on their own video repo (New project and `publish.mjs`
+   link them there, and the Setup URL brings them back). Reviewers never install it. Studio still
+   checks each person's own access: they need read access on GitHub to open a private repo and
+   write access to remove a folder.
 6. Add secrets through Azure Container Apps secret references or the approved secret store.
    Never commit credentials or put them in a shell command, image, or deployment parameter file.
 7. Configure the Container App with `NODE_ENV=production`, `PROMO_DEV_AUTH=0`,

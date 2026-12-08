@@ -5,13 +5,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { seal } from "@/server/crypto";
 import { closeDb, getDb, schema } from "@/server/db";
 import { filmFolders, getRepository } from "@/server/github";
+import { newProjectOptions } from "@/server/projects";
 import { resetGitHubAppCache } from "@/server/github-app";
 import { retireStoredGitHubTokens } from "@/server/github-tokens";
 import { HttpError, type Actor } from "@/server/http";
 
 // Studio reaches GitHub as its own App: it signs a JWT, trades it for an installation token, and
 // checks each person's own access before showing them a private repo.
-const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+});
 const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 
 const actor = (login: string): Actor => ({
@@ -32,14 +35,21 @@ function verifyJwt(header: string | undefined) {
   const verifier = createVerify("RSA-SHA256");
   verifier.update(`${head}.${body}`);
   if (!signature || !verifier.verify(publicKey, Buffer.from(signature, "base64url"))) return null;
-  return JSON.parse(Buffer.from(body, "base64url").toString()) as { iss: string; iat: number; exp: number };
+  return JSON.parse(Buffer.from(body, "base64url").toString()) as {
+    iss: string;
+    iat: number;
+    exp: number;
+  };
 }
 
 describe("Studio's GitHub App", () => {
   let github: Server;
   let mints = 0;
   let liveToken = "inst-token-1";
-  const permissions: Record<string, string> = { reader: "read", stranger: "none" };
+  const permissions: Record<string, string> = {
+    reader: "read",
+    stranger: "none",
+  };
   const revoked: string[] = [];
 
   beforeAll(async () => {
@@ -63,13 +73,20 @@ describe("Studio's GitHub App", () => {
         if (!verifyJwt(auth)) return send(401, {});
         return url.startsWith("/repos/acme/films/") ? send(200, { id: 42 }) : send(404, {});
       }
+      if (url === "/app/installations/42") {
+        return verifyJwt(auth) ? send(200, { id: 42, account: { login: "acme" } }) : send(401, {});
+      }
       if (url === "/app/installations/42/access_tokens" && request.method === "POST") {
         const claims = verifyJwt(auth);
         if (!claims || claims.iss !== "123" || claims.exp - claims.iat > 600) return send(401, {});
         mints += 1;
-        return send(201, { token: liveToken, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+        return send(201, {
+          token: liveToken,
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        });
       }
-      if (auth !== `token ${liveToken}`) return send(401, { message: "Bad credentials" });
+      if (auth !== `token ${liveToken}` && auth !== `Bearer ${liveToken}`)
+        return send(401, { message: "Bad credentials" });
       const permission = url.match(/^\/repos\/acme\/films\/collaborators\/([^/]+)\/permission/);
       if (permission) {
         const level = permissions[permission[1]];
@@ -84,8 +101,22 @@ describe("Studio's GitHub App", () => {
           private: true,
         });
       }
+      if (url.startsWith("/installation/repositories")) {
+        return send(200, {
+          repositories: [
+            {
+              name: "films",
+              owner: { login: "acme" },
+              default_branch: "main",
+              private: true,
+            },
+          ],
+        });
+      }
       if (url.startsWith("/repos/acme/films/git/trees/main")) {
-        return send(200, { tree: [{ type: "blob", path: "secret-launch/film/edit.mjs" }] });
+        return send(200, {
+          tree: [{ type: "blob", path: "secret-launch/film/edit.mjs" }],
+        });
       }
       send(404, { message: "Not Found" });
     });
@@ -133,11 +164,24 @@ describe("Studio's GitHub App", () => {
     await expect(filmFolders(actor("stranger"), "acme", "films", "main")).rejects.toMatchObject({ status: 404 });
   });
 
+  it("offers an org install's repos in New project only to people who can see them", async () => {
+    const reader = await newProjectOptions(actor("reader"), 42);
+    expect(reader.repos).toEqual([{ owner: "acme", name: "films" }]);
+    expect(reader.suggestions.map((s) => s.repoPath)).toEqual(["secret-launch"]);
+    expect(reader.installUrl).toBe("https://github.com/apps/promo-studio/installations/new");
+    const stranger = await newProjectOptions(actor("stranger"), 42);
+    expect(stranger.repos).toEqual([]);
+    expect(stranger.suggestions).toEqual([]);
+  });
+
   it("says where to install the App when a repo doesn't have it", async () => {
     const error = await getRepository(actor("reader"), "acme", "other").catch((caught) => caught);
     expect(error).toBeInstanceOf(HttpError);
     expect(error.status).toBe(404);
-    expect(error.details).toEqual({ code: "github_app_not_installed" });
+    expect(error.details).toEqual({
+      code: "github_app_not_installed",
+      installUrl: "https://github.com/apps/promo-studio/installations/new",
+    });
     expect(error.message).toContain("/apps/promo-studio/installations/new");
   });
 
@@ -154,8 +198,18 @@ describe("Studio's GitHub App", () => {
     process.env.AUTH_GITHUB_SECRET = "secret-1";
     const db = await getDb();
     await db.insert(schema.users).values([
-      { id: "old-a", githubId: "gh-old-a", login: "old-a", githubToken: seal("gho_a") },
-      { id: "old-b", githubId: "gh-old-b", login: "old-b", githubToken: seal("gho_b") },
+      {
+        id: "old-a",
+        githubId: "gh-old-a",
+        login: "old-a",
+        githubToken: seal("gho_a"),
+      },
+      {
+        id: "old-b",
+        githubId: "gh-old-b",
+        login: "old-b",
+        githubToken: seal("gho_b"),
+      },
     ]);
     await expect(retireStoredGitHubTokens()).resolves.toBe(2);
     expect(revoked.sort()).toEqual(["gho_a", "gho_b"]);

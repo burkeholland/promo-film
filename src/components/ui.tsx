@@ -34,7 +34,7 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const data = await response.json().catch(() => ({}));
   if (!response.ok)
-    throw new Error(data.error ?? "Something went wrong. Try again.");
+    throw Object.assign(new Error(data.error ?? "Something went wrong. Try again."), { code: data.code });
   return data as T;
 }
 

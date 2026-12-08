@@ -79,8 +79,8 @@ async function notInstalled(owner: string, repo: string): Promise<HttpError> {
   const link = await installUrl().catch(() => null);
   return new HttpError(
     404,
-    `Studio's GitHub App isn't installed on ${owner}/${repo}.${link ? ` Install it at ${link}` : ""}`,
-    { code: "github_app_not_installed" },
+    `Studio can't see ${owner}/${repo} yet. Install Studio's GitHub app on it${link ? `: ${link}` : "."}`,
+    { code: "github_app_not_installed", installUrl: link },
   );
 }
 
@@ -166,6 +166,86 @@ function forgetInstallation(installation: number) {
     if (entry.id === installation) installations.delete(key);
   }
   if (defaultInstallation?.id === installation) defaultInstallation = null;
+}
+
+export interface InstalledRepo {
+  owner: string;
+  name: string;
+  defaultBranch: string;
+  private: boolean;
+}
+
+export interface Installation {
+  id: number;
+  account: string;
+}
+
+/** The App's install on someone's own account, if they made one. */
+export async function accountInstallation(login: string): Promise<Installation | null> {
+  if (!appConfigured()) return null;
+  const response = await appRequest("GET", `/users/${encodeURIComponent(login)}/installation`);
+  return readInstallation(response);
+}
+
+/** An install by its ID, like the one GitHub names when it sends someone back to Studio. */
+export async function installationById(id: number): Promise<Installation | null> {
+  if (!appConfigured()) return null;
+  const response = await appRequest("GET", `/app/installations/${id}`);
+  return readInstallation(response);
+}
+
+async function readInstallation(response: Response): Promise<Installation | null> {
+  if (response.status === 404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new HttpError(502, "GitHub didn't let Studio in. Check its GitHub App settings.");
+  }
+  const body = (await response.json()) as {
+    id: number;
+    account?: { login?: string } | null;
+  };
+  return { id: body.id, account: body.account?.login ?? "" };
+}
+
+/** The repos someone picked when they installed the App (the first 100). */
+export async function installationRepos(installation: number): Promise<InstalledRepo[]> {
+  const token = await mintToken(installation);
+  let response: Response;
+  try {
+    response = await fetch(`${env().GITHUB_API_URL}/installation/repositories?per_page=100`, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "User-Agent": "promo-film-studio",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new HttpError(502, "GitHub isn't answering right now. Try again.");
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (response.status === 401) forgetInstallation(installation);
+    throw new HttpError(502, "GitHub didn't list the App's repos. Try again.");
+  }
+  const body = (await response.json()) as {
+    repositories: Array<{
+      name: string;
+      owner: { login: string };
+      default_branch: string;
+      private: boolean;
+    }>;
+  };
+  return body.repositories.map((repo) => ({
+    owner: repo.owner.login,
+    name: repo.name,
+    defaultBranch: repo.default_branch,
+    private: repo.private,
+  }));
 }
 
 /** GitHub turned a token down (App uninstalled or key changed): ask again next time. */

@@ -11,8 +11,16 @@ import {
   filmFolders,
   getRepository,
   removeRepoFolder,
+  requireRepoAccess,
   type GitHubRevision,
 } from "@/server/github";
+import {
+  accountInstallation,
+  installationById,
+  installationRepos,
+  installUrl,
+  type InstalledRepo,
+} from "@/server/github-app";
 import { readPreviewSource } from "@/server/repo-files";
 import { getVideoStorage } from "@/server/video-storage";
 import { ensureStudioUser } from "@/server/github-users";
@@ -225,38 +233,82 @@ export function titleFromFolder(folder: string, repoName: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Repos Studio's App can reach that the person can see: their own install plus one GitHub just named. */
+async function installedRepos(actor: Actor, installationId?: number): Promise<InstalledRepo[]> {
+  const installs = [await accountInstallation(actor.login).catch(() => null)];
+  if (installationId && installs[0]?.id !== installationId) {
+    installs.push(await installationById(installationId).catch(() => null));
+  }
+  const found = await Promise.all(
+    installs.map(async (install) => {
+      if (!install) return [];
+      const repos = await installationRepos(install.id).catch(() => [] as InstalledRepo[]);
+      if (install.account.toLowerCase() === actor.login.toLowerCase()) return repos;
+      // Someone else's or an org's install: keep only repos this person can see on GitHub.
+      const checked = await Promise.all(
+        repos.slice(0, 30).map(async (repo) =>
+          !repo.private ||
+          (await requireRepoAccess(actor, repo.owner, repo.name, "read").then(
+            () => true,
+            () => false,
+          ))
+            ? repo
+            : null,
+        ),
+      );
+      return checked.filter((repo): repo is InstalledRepo => repo !== null);
+    }),
+  );
+  return found.flat();
+}
+
+export interface NewProjectOptions {
+  suggestions: FolderSuggestion[];
+  repos: Array<{ owner: string; name: string }>;
+  installUrl: string | null;
+}
+
 /**
- * Folders with film/edit.mjs, in the repos the person already uses, that no project they can see
- * points at. Makes re-adding a deleted project one click.
+ * What the New project form offers: folders with film/edit.mjs that have no project yet, in repos
+ * the person already uses or has installed Studio's App on, plus where to install the App.
  */
-export async function folderSuggestions(actor: Actor): Promise<FolderSuggestion[]> {
+export async function newProjectOptions(actor: Actor, installationId?: number): Promise<NewProjectOptions> {
   const projects = (await visibleProjects(actor)).filter(
     (project) => project.kind === "live" && project.repoOwner && project.repoName && project.repoBranch,
   );
   const taken = new Set(
     projects.map((p) => `${p.repoOwner}/${p.repoName}@${p.repoBranch}:${p.repoPath ?? ""}`),
   );
-  const repos = [
-    ...new Map(projects.map((p) => [`${p.repoOwner}/${p.repoName}@${p.repoBranch}`, p] as const)).values(),
-  ].slice(0, 5);
+  const installed = await installedRepos(actor, installationId);
+  const candidates = new Map<string, { owner: string; name: string; branch: string }>();
+  for (const repo of installed) {
+    const key = `${repo.owner}/${repo.name}@${repo.defaultBranch}`.toLowerCase();
+    candidates.set(key, { owner: repo.owner, name: repo.name, branch: repo.defaultBranch });
+  }
+  for (const p of projects) {
+    const key = `${p.repoOwner}/${p.repoName}@${p.repoBranch}`.toLowerCase();
+    if (!candidates.has(key)) candidates.set(key, { owner: p.repoOwner!, name: p.repoName!, branch: p.repoBranch! });
+  }
   const found = await Promise.all(
-    repos.map(async (repo) => {
-      const folders = await filmFolders(actor, repo.repoOwner!, repo.repoName!, repo.repoBranch!).catch(
-        () => [] as string[],
-      );
+    [...candidates.values()].slice(0, 8).map(async (repo) => {
+      const folders = await filmFolders(actor, repo.owner, repo.name, repo.branch).catch(() => [] as string[]);
       return folders.map((folder) => ({
-        repoOwner: repo.repoOwner!,
-        repoName: repo.repoName!,
-        repoBranch: repo.repoBranch!,
+        repoOwner: repo.owner,
+        repoName: repo.name,
+        repoBranch: repo.branch,
         repoPath: folder,
-        title: titleFromFolder(folder, repo.repoName!),
+        title: titleFromFolder(folder, repo.name),
       }));
     }),
   );
-  return found
-    .flat()
-    .filter((s) => !taken.has(`${s.repoOwner}/${s.repoName}@${s.repoBranch}:${s.repoPath}`))
-    .slice(0, 20);
+  return {
+    suggestions: found
+      .flat()
+      .filter((s) => !taken.has(`${s.repoOwner}/${s.repoName}@${s.repoBranch}:${s.repoPath}`))
+      .slice(0, 20),
+    repos: installed.map((repo) => ({ owner: repo.owner, name: repo.name })),
+    installUrl: await installUrl().catch(() => null),
+  };
 }
 
 export function assertCanCreateProjects(actor: Actor) {
