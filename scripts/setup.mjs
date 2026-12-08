@@ -11,11 +11,11 @@
 // Exits 0 when everything is ready. The last line names the Python to run the tools with.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { platform } from 'node:os';
+import { arch, platform, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { browserCandidates } from '../template/lib/edge.mjs';
+import { findBrowser } from '../template/lib/edge.mjs';
 
 const { values } = parseArgs({ options: { check: { type: 'boolean' }, 'dry-run': { type: 'boolean' } } });
 const CHECK = values.check;
@@ -23,8 +23,12 @@ const DRY = values['dry-run'];
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OS = platform();
 const WIN = OS === 'win32';
-// On Windows on Arm, os.arch() is x64 when Node itself is x64, so ask Windows.
-const ARM_WINDOWS = WIN && [process.env.PROCESSOR_ARCHITECTURE, process.env.PROCESSOR_ARCHITEW6432].includes('ARM64');
+// Under x64 emulation Windows reports AMD64 in the environment, and children inherit it, so ask the registry.
+const ARM_WINDOWS = WIN && (() => {
+  const reg = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe');
+  const { ok, out } = run(reg, ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment', '/v', 'PROCESSOR_ARCHITECTURE']);
+  return ok ? /ARM64/i.test(out) : [process.env.PROCESSOR_ARCHITECTURE, process.env.PROCESSOR_ARCHITEW6432].includes('ARM64');
+})();
 const PACKAGES = ['faster-whisper', 'numpy', 'matplotlib'];
 const IMPORTS = 'import faster_whisper, numpy, matplotlib';
 const NEWEST_WITH_WHEELS = 13;
@@ -59,16 +63,21 @@ let aptUpdated = false;
 // and remember the PATH that shell has to tell it when it is out of date.
 const INHERITED_PATH = process.env.PATH;
 refreshPath();
-const REFRESH = "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
+const REFRESH = "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path";
 const withPath = (path) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^path$/i.test(key))), Path: path });
 const staleIn = (commands) => WIN && commands.some((command) =>
   run('where', [command]).ok && !run('where', [command], { env: withPath(INHERITED_PATH) }).ok);
 
 /** Commands that install one thing with this system's package manager, or null when there is no way. */
 function installCommands(what) {
+  // Ubuntu's chromium is a snap, which can't read the profile the renderer makes, so use Chrome's own package.
+  const chromeDeb = join(tmpdir(), 'google-chrome-stable_current_amd64.deb');
   const ids = {
     node: { winget: ['OpenJS.NodeJS.LTS'], brew: ['node'] },
-    browser: { winget: ['Microsoft.Edge'], brew: ['--cask', 'microsoft-edge'], apt: ['chromium'], dnf: ['chromium'] },
+    browser: {
+      winget: ['Microsoft.Edge'], brew: ['--cask', 'microsoft-edge'],
+      apt: arch() === 'x64' ? [chromeDeb] : ['chromium'], dnf: ['chromium'],
+    },
     ffmpeg: { winget: ['Gyan.FFmpeg'], brew: ['ffmpeg'], apt: ['ffmpeg'], dnf: ['ffmpeg'] },
     python: {
       winget: ['Python.Python.3.12', ...(ARM_WINDOWS ? ['--architecture', 'x64'] : [])],
@@ -83,27 +92,39 @@ function installCommands(what) {
     return [['winget', ['install', '-e', '--id', id, ...rest, '--silent', '--accept-source-agreements', '--accept-package-agreements']]];
   }
   if (PM === 'brew') return [['brew', ['install', ...ids]]];
-  const env = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
-  const as = (args) => (sudo.length ? ['sudo', args] : [args.shift(), args]);
+  // -n: fail at once instead of waiting for a password nobody can type. sudo drops the environment, so pass it through env.
+  const as = (args) => (sudo.length
+    ? ['sudo', ['-n', 'env', 'DEBIAN_FRONTEND=noninteractive', ...args], {}, `sudo ${args.join(' ')}`]
+    : [args[0], args.slice(1), { env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' } }]);
   const commands = [];
-  if (PM === 'apt' && !aptUpdated) commands.push([...as(['apt-get', 'update']), { env }]);
-  commands.push([...as([PM === 'apt' ? 'apt-get' : 'dnf', 'install', '-y', ...ids]), { env }]);
+  if (ids.includes(chromeDeb)) {
+    commands.push(['curl', ['-fsSL', '-o', chromeDeb, 'https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb']]);
+  }
+  if (PM === 'apt' && !aptUpdated) commands.push(as(['apt-get', 'update']));
+  commands.push(as([PM === 'apt' ? 'apt-get' : 'dnf', 'install', '-y', ...ids]));
   return commands;
 }
 
+let failedCommand = null;
 /** Installs one thing. Returns true when the install commands ran cleanly. */
 function install(what, label) {
   const commands = installCommands(what);
+  failedCommand = null;
   if (!commands) return false;
-  for (const [program, args, options] of commands) {
-    const line = [program, ...args].join(' ');
+  for (const [program, args, options = {}, shown] of commands) {
+    const line = shown ?? [program, ...args].join(' ');
     if (DRY) { console.log(`  would run: ${line}`); continue; }
+    // The Edge cask runs a .pkg installer, which asks for an admin password.
+    if (program === 'brew' && args.includes('--cask') && !run('sudo', ['-n', 'true']).ok) {
+      failedCommand = line;
+      return false;
+    }
     console.log(`  installing ${label}: ${line}`);
     const result = spawnSync(program, args, { stdio: 'inherit', windowsHide: true, ...options });
     if (args.includes('update')) aptUpdated = true;
     if (result.status !== 0) {
       // winget exits non-zero when the newest version is already there.
-      if (program !== 'winget') return false;
+      if (program !== 'winget') { failedCommand = line; return false; }
     }
   }
   refreshPath();
@@ -121,6 +142,7 @@ function need(name, what, check, fix) {
   let found = check();
   if (!found && !CHECK) {
     if (install(what, name)) found = check();
+    else if (failedCommand) fix = `It may need your password. Run this yourself, then run setup again:\n    ${failedCommand}\n  Or: ${fix}`;
     else if (!DRY && !installCommands(what)) fix = `${fix} (no package manager found to install it)`;
   }
   report(name, Boolean(found), typeof found === 'string' ? found : '', fix);
@@ -136,7 +158,7 @@ else {
     'Install Node 22 or newer from https://nodejs.org, then open a new terminal and run this again.');
 }
 
-need('Browser', 'browser', () => browserCandidates().find((path) => existsSync(path)),
+need('Browser', 'browser', () => findBrowser(),
   'Install Microsoft Edge, or set PROMO_FILM_BROWSER to another Chromium browser.');
 
 need('ffmpeg', 'ffmpeg', () => has('ffmpeg', ['-version']) && has('ffprobe', ['-version']) && 'ffmpeg and ffprobe',
@@ -216,7 +238,7 @@ function setUpPackages() {
   };
   const withWheels = (candidate) => Number(candidate.version.split('.')[1]) <= NEWEST_WITH_WHEELS;
   return attempt(pythons().filter(withWheels))
-    ?? (install('python', 'Python 3.12') ? attempt(pythons().filter(withWheels)) : null)
+    ?? (install('python', PM === 'winget' || PM === 'brew' ? 'Python 3.12' : 'Python') ? attempt(pythons().filter(withWheels)) : null)
     ?? attempt(pythons());
 }
 

@@ -39,5 +39,5 @@ jobs:
       - name: Use ffmpeg from a later command
         shell: pwsh
         run: |
-          if ($IsWindows) { $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }
+          if ($IsWindows) { $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path }
           ffmpeg -version | Select-Object -First 1

@@ -2,7 +2,8 @@
 // no browser dependency, a throwaway profile, and a private debugging port.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -27,16 +28,28 @@ export function browserCandidates() {
     ] : []),
     ...(process.platform === 'darwin' ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'] : []),
     ...(process.platform === 'linux'
-      ? ['/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser']
+      ? ['/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
+        '/usr/bin/chromium', '/usr/bin/chromium-browser']
       : []),
   ].filter(Boolean);
 }
 
+// A snap browser has its own /tmp, so it never writes the port file where the renderer looks.
+function isSnap(path) {
+  try {
+    if (realpathSync(path).startsWith('/snap/')) return true;
+    return statSync(path).size < 65536 && readFileSync(path, 'utf8').includes('/snap/');
+  } catch { return false; }
+}
+
+/** The first installed browser the renderer can drive, or undefined. */
+export function findBrowser() {
+  return browserCandidates().find((path) => existsSync(path) && !(process.platform === 'linux' && isSnap(path)));
+}
+
 async function findEdge() {
-  for (const candidate of browserCandidates()) {
-    try { await access(candidate); return candidate; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-  }
+  const found = findBrowser();
+  if (found) return found;
   throw new Error('Microsoft Edge is required to render the film. Set PROMO_FILM_BROWSER to use another Chromium browser.');
 }
 
