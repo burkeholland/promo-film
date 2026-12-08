@@ -111,21 +111,19 @@ function install(what, label) {
   const commands = installCommands(what);
   failedCommand = null;
   if (!commands) return false;
-  for (const [program, args, options = {}, shown] of commands) {
-    const line = shown ?? [program, ...args].join(' ');
+  const lines = commands.map(([program, args, , shown]) => shown ?? [program, ...args].join(' '));
+  // A password prompt fails the first sudo step, so the person needs that step and everything after it.
+  const fail = (index) => { failedCommand = lines.slice(index).join(' && '); return false; };
+  for (const [index, [program, args, options = {}]] of commands.entries()) {
+    const line = lines[index];
     if (DRY) { console.log(`  would run: ${line}`); continue; }
     // The Edge cask runs a .pkg installer, which asks for an admin password.
-    if (program === 'brew' && args.includes('--cask') && !run('sudo', ['-n', 'true']).ok) {
-      failedCommand = line;
-      return false;
-    }
+    if (program === 'brew' && args.includes('--cask') && !run('sudo', ['-n', 'true']).ok) return fail(index);
     console.log(`  installing ${label}: ${line}`);
     const result = spawnSync(program, args, { stdio: 'inherit', windowsHide: true, ...options });
-    if (args.includes('update')) aptUpdated = true;
-    if (result.status !== 0) {
-      // winget exits non-zero when the newest version is already there.
-      if (program !== 'winget') { failedCommand = line; return false; }
-    }
+    if (args.includes('update') && result.status === 0) aptUpdated = true;
+    // winget exits non-zero when the newest version is already there.
+    if (result.status !== 0 && program !== 'winget') return fail(index);
   }
   refreshPath();
   return !DRY;
