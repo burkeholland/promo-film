@@ -33,15 +33,16 @@ export const GEMINI = { name: 'Gemini 3.8 Flash', logo: 'google', context: '1M',
 export const GROK = { name: 'Grok 4.7', logo: 'xai', context: '256K · 2M', reasoning: '3 levels', input: '300', cached: '75', output: '1,500' };
 export const KIMI = { name: 'Kimi K3', logo: 'moonshot', context: '256K', reasoning: '2 levels', input: '60', cached: '15', output: '250' };
 // Copilot Fusion routes across providers, so its chip carries the GitHub mark.
-// Its reasoning levels are Standard, High and Max; videos show High, so the
-// chip reads: the mark, then "Copilot Fusion · High".
+// Its reasoning levels are Standard, High and Max. `effort` is the level the
+// source article sets for what is on screen, or High when no article sets one,
+// so the chip reads: the mark, then "Copilot Fusion · <effort>".
 // DRAWN: Fusion's card numbers in the picker are placeholders.
 export const FUSION = { name: 'Copilot Fusion', logo: 'github', effort: 'High', levels: ['Standard', 'High', 'Max'], chipLogo: true, context: '400K · 1.1M', reasoning: '3 levels', input: '200', cached: '20', output: '1,000' };
 // The order of the picker: the default first, then the rest.
 export const MODELS = [FUSION, OPUS, ASTRA, FABLE, SOL, SOL6, SOL56, SONNET, GEMINI, GROK, KIMI];
 // The model the app is on when a scene opens: the composer's chip, the menu's
 // Model, Effort and Context window rows, and the check mark in the list. It
-// is Copilot Fusion at High effort in every video unless the person names
+// is always Copilot Fusion, at FUSION.effort, unless the person names
 // another model. Change it here, never in a scene, and keep it in MODELS so
 // it has a row to check.
 export const DEFAULT_MODEL = FUSION;
