@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Bot, Clapperboard, Film, GitBranch, MessageSquare, Plus, Video } from "lucide-react";
+import { Bot, CircleHelp, Clapperboard, Film, GitBranch, MessageSquare, Plus, Video } from "lucide-react";
 import { AgentSetup } from "@/components/agent-setup";
 import { ago, api, Dialog, ErrorBanner, message, ToastProvider, TopBar, useToast, type User } from "@/components/ui";
 
@@ -64,6 +64,9 @@ function Home({ user }: { user: User }) {
   return (
     <>
       <TopBar user={user}>
+        <Link className="btn btn-ghost hide-sm" href="/start">
+          <CircleHelp aria-hidden="true" /> Get started
+        </Link>
         <button className="btn btn-ghost hide-sm" onClick={() => setConnecting(true)}>
           <Bot aria-hidden="true" /> Connect agent
         </button>
@@ -111,6 +114,9 @@ function Home({ user }: { user: User }) {
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
               <Plus aria-hidden="true" /> New project
             </button>
+            <Link className="empty-link" href="/start">
+              New here? Get started
+            </Link>
           </div>
         ) : (
           <div className="empty">
@@ -119,6 +125,9 @@ function Home({ user }: { user: User }) {
             </span>
             <h2 className="wordmark">Nothing shared with you yet</h2>
             <p>Ask a project owner to invite you. Projects you&apos;re invited to show up here.</p>
+            <Link className="empty-link" href="/start">
+              New here? Get started
+            </Link>
           </div>
         )}
       </main>

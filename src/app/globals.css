@@ -718,6 +718,13 @@ p {
   margin-top: 10px;
 }
 
+.empty-link {
+  margin-top: 4px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .empty-icon {
   display: grid;
   width: 44px;
@@ -951,6 +958,57 @@ dialog.dialog::backdrop {
   position: absolute;
   top: 8px;
   right: 8px;
+}
+
+/* Get started */
+
+.guide.steps {
+  gap: 28px;
+  padding: 28px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.guide .step-body h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.guide .step-body p {
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+
+.guide .step-body p.guide-hint {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.guide-hint code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.guide-more {
+  margin-top: 16px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.guide-more a {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .guide.steps {
+    padding: 20px 16px;
+  }
 }
 
 details.disclosure summary {
