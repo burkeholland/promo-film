@@ -3,15 +3,18 @@ import { getDb, schema } from "@/server/db";
 import { renderRunner } from "@/server/env";
 import { appendEvent } from "@/server/events";
 import { id } from "@/server/ids";
-import { HttpError, type Actor } from "@/server/http";
+import { HttpError, requireProjectAccess, type Actor } from "@/server/http";
 import { latestRender } from "@/server/renders";
 import {
   branchRevision,
   changedPaths,
+  filmFolders,
   getRepository,
+  removeRepoFolder,
   type GitHubRevision,
 } from "@/server/github";
 import { readPreviewSource } from "@/server/repo-files";
+import { getVideoStorage } from "@/server/video-storage";
 import { ensureStudioUser } from "@/server/github-users";
 import { siteRoleAtLeast } from "@/server/roles";
 import type { ProjectRole } from "@/server/db/schema";
@@ -128,6 +131,132 @@ export async function insertRevision(
     .limit(1);
   if (!stored) throw new Error("Revision disappeared after insert");
   return stored;
+}
+
+/**
+ * Removes a project and everything Studio keeps for it: notes, versions, MP4s. Nothing is kept
+ * aside, so adding the folder again starts clean. With removeFolder, the project's folder is
+ * deleted from GitHub first, so a refused commit leaves the project as it was.
+ */
+export async function deleteProject(
+  actor: Actor,
+  projectId: string,
+  options: { removeFolder?: boolean } = {},
+) {
+  if (actor.tokenId || (actor.scope && actor.scope !== "full")) {
+    throw new HttpError(403, "Agent keys can't delete projects");
+  }
+  const { project, role } = await requireProjectAccess(projectId, actor, "full");
+  if (role !== "owner") throw new HttpError(403, "Only the project owner can delete it");
+  let removedFolder: string | null = null;
+  if (options.removeFolder) {
+    if (project.kind !== "live" || !project.repoOwner || !project.repoName || !project.repoBranch) {
+      throw new HttpError(400, "This project has no GitHub folder");
+    }
+    if (!project.repoPath) throw new HttpError(400, "Studio won't remove the top folder of a repository");
+    const db = await getDb();
+    const folder = project.repoPath;
+    const [shared] = await db
+      .select({ id: schema.projects.id })
+      .from(schema.projects)
+      .where(
+        and(
+          ne(schema.projects.id, project.id),
+          eq(schema.projects.kind, "live"),
+          sql`lower(${schema.projects.repoOwner}) = ${project.repoOwner.toLowerCase()}`,
+          sql`lower(${schema.projects.repoName}) = ${project.repoName.toLowerCase()}`,
+          eq(schema.projects.repoBranch, project.repoBranch),
+          or(
+            eq(schema.projects.repoPath, folder),
+            sql`left(${schema.projects.repoPath}, ${folder.length + 1}) = ${`${folder}/`}`,
+          ),
+        ),
+      )
+      .limit(1);
+    if (shared) {
+      throw new HttpError(409, `Another Studio project uses the ${folder} folder, so it has to stay`);
+    }
+    await removeRepoFolder(
+      actor,
+      {
+        repoOwner: project.repoOwner,
+        repoName: project.repoName,
+        repoBranch: project.repoBranch,
+        repoPath: project.repoPath,
+      },
+      `Remove ${project.repoPath}\n\nDeleted "${project.title}" in Promo Studio.`,
+    );
+    removedFolder = project.repoPath;
+  }
+  const db = await getDb();
+  const keys = [
+    ...(await db
+      .select({ key: schema.videoCuts.storageKey })
+      .from(schema.videoCuts)
+      .where(eq(schema.videoCuts.projectId, projectId))),
+    ...(await db
+      .select({ key: schema.videoUploads.storageKey })
+      .from(schema.videoUploads)
+      .where(eq(schema.videoUploads.projectId, projectId))),
+  ].map((row) => row.key);
+  await db.delete(schema.projects).where(eq(schema.projects.id, projectId));
+  const storage = getVideoStorage();
+  await Promise.all(
+    [...new Set(keys)].map((key) =>
+      storage.discard(key).catch((error: unknown) => {
+        console.warn(`[projects] couldn't discard ${key} after deleting ${projectId}`, error);
+      }),
+    ),
+  );
+  return { deleted: projectId, removedFolder };
+}
+
+export interface FolderSuggestion {
+  repoOwner: string;
+  repoName: string;
+  repoBranch: string;
+  repoPath: string;
+  title: string;
+}
+
+/** "ci-factory-talk" becomes "Ci factory talk", the way Studio names projects. */
+export function titleFromFolder(folder: string, repoName: string) {
+  const words = (folder.split("/").pop() || repoName).replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * Folders with film/edit.mjs, in the repos the person already uses, that no project they can see
+ * points at. Makes re-adding a deleted project one click.
+ */
+export async function folderSuggestions(actor: Actor): Promise<FolderSuggestion[]> {
+  const projects = (await visibleProjects(actor)).filter(
+    (project) => project.kind === "live" && project.repoOwner && project.repoName && project.repoBranch,
+  );
+  const taken = new Set(
+    projects.map((p) => `${p.repoOwner}/${p.repoName}@${p.repoBranch}:${p.repoPath ?? ""}`),
+  );
+  const repos = [
+    ...new Map(projects.map((p) => [`${p.repoOwner}/${p.repoName}@${p.repoBranch}`, p] as const)).values(),
+  ].slice(0, 5);
+  const found = await Promise.all(
+    repos.map(async (repo) => {
+      const folders = await filmFolders(actor, repo.repoOwner!, repo.repoName!, repo.repoBranch!).catch(
+        () => [] as string[],
+      );
+      return folders.map((folder) => ({
+        repoOwner: repo.repoOwner!,
+        repoName: repo.repoName!,
+        repoBranch: repo.repoBranch!,
+        repoPath: folder,
+        title: titleFromFolder(folder, repo.repoName!),
+      }));
+    }),
+  );
+  return found
+    .flat()
+    .filter((s) => !taken.has(`${s.repoOwner}/${s.repoName}@${s.repoBranch}:${s.repoPath}`))
+    .slice(0, 20);
 }
 
 export function assertCanCreateProjects(actor: Actor) {

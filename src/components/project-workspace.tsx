@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -27,6 +28,7 @@ import {
   Maximize,
   RefreshCw,
   Settings,
+  Trash2,
   TriangleAlert,
   Upload,
   UserPlus,
@@ -66,6 +68,7 @@ import {
   Avatar,
   Brand,
   Dialog,
+  ErrorBanner,
   message,
   timecode,
   ToastProvider,
@@ -218,7 +221,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const [captionAfter, setCaptionAfter] = useState("");
   const [view, setView] = useState<"feed" | "inbox">("feed");
   const [filter, setFilter] = useState<Filter>("ready");
-  const [dialog, setDialog] = useState<"people" | "versions" | null>(null);
+  const [dialog, setDialog] = useState<"people" | "versions" | "delete" | null>(null);
   const [captionsOn, setCaptionsOn] = useState(false);
   const playerRef = useRef<HTMLDivElement>(null);
   const [openNoteId, setOpenNoteId] = useState("");
@@ -942,6 +945,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                   onConnect={() => setConnecting(true)}
                   onPeople={() => setDialog("people")}
                   onVersions={() => setDialog("versions")}
+                  onDelete={myRole === "owner" ? () => setDialog("delete") : undefined}
                 />
               )}
             />
@@ -1487,7 +1491,68 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
           </button>
         ) : null}
       </Dialog>
+      <Dialog open={dialog === "delete"} onClose={() => setDialog(null)} title={`Delete ${project.title}?`}>
+        <DeleteProject project={project} onCancel={() => setDialog(null)} />
+      </Dialog>
     </main>
+  );
+}
+
+function DeleteProject({
+  project,
+  onCancel,
+}: {
+  project: { id: string; kind: string; repoOwner: string | null; repoName: string | null; repoPath: string | null };
+  onCancel: () => void;
+}) {
+  const router = useRouter();
+  const [removeFolder, setRemoveFolder] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+  const folder = project.kind === "live" && project.repoPath ? project.repoPath : "";
+
+  async function remove() {
+    setDeleting(true);
+    setError("");
+    try {
+      await api(`/api/projects/${project.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ removeFolder: Boolean(folder) && removeFolder }),
+      });
+      sessionStorage.setItem("studio-toast", removeFolder && folder ? `Deleted, and removed ${folder} from GitHub` : "Deleted");
+      router.push("/");
+    } catch (reason) {
+      setError(message(reason));
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="delete-project">
+      <p>Notes, versions and MP4s in Studio go with it. This can&apos;t be undone.</p>
+      {folder ? (
+        <label className="delete-folder">
+          <input
+            type="checkbox"
+            checked={removeFolder}
+            onChange={(event) => setRemoveFolder(event.target.checked)}
+          />
+          <span>
+            Also remove the <strong>{folder}</strong> folder from {project.repoOwner}/{project.repoName} on GitHub
+          </span>
+        </label>
+      ) : null}
+      {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+      <div className="dialog-foot">
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={deleting}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-danger" onClick={() => void remove()} disabled={deleting}>
+          {deleting ? "Deleting…" : "Delete project"}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -1744,11 +1809,13 @@ function ProjectItems({
   onConnect,
   onPeople,
   onVersions,
+  onDelete,
 }: {
   close: () => void;
   onConnect: () => void;
   onPeople: () => void;
   onVersions: () => void;
+  onDelete?: () => void;
 }) {
   const item = (text: string, icon: ReactNode, run: () => void) => (
     <button
@@ -1770,6 +1837,7 @@ function ProjectItems({
       <Link className="menu-item" role="menuitem" href="/">
         <LayoutGrid aria-hidden="true" /> All projects
       </Link>
+      {onDelete ? item("Delete project", <Trash2 aria-hidden="true" />, onDelete) : null}
     </>
   );
 }

@@ -626,3 +626,35 @@ test("the owner renders an MP4 on the server and gets its captions", async ({ br
 
   await owner.context.close();
 });
+
+test("the owner deletes a project and adds its folder back from the suggestions", async ({ browser }) => {
+  const owner = await signIn(browser, "burke");
+  const page = owner.page;
+  await createLiveProject(page, "cleanup");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await page.getByLabel("Pick a folder").selectOption({ label: "videos/launch · github/promo-film (cleanup)" });
+  await expect(page.getByLabel("Project name")).toHaveValue("Launch");
+  await expect(page.getByLabel("Branch")).toHaveValue("cleanup");
+  await expect(page.getByLabel(/^Folder/)).toHaveValue("videos/launch");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(/\/projects\/proj_/);
+
+  await accountItem(page, "burke", "Delete project");
+  const dialog = page.getByRole("dialog", { name: "Delete Launch?" });
+  await expect(dialog).toBeVisible();
+  const removeFolder = dialog.getByRole("checkbox", { name: /Also remove the videos\/launch folder/ });
+  await expect(removeFolder).not.toBeChecked();
+  await expectAccessible(page, "delete dialog");
+  await dialog.getByRole("button", { name: "Delete project" }).click();
+
+  await expect(page).toHaveURL("/");
+  await expect(page.getByText("Deleted", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await expect(
+    page.getByLabel("Pick a folder").getByRole("option", { name: "videos/launch · github/promo-film (cleanup)", exact: true }),
+  ).toHaveCount(1);
+
+  await owner.context.close();
+});
