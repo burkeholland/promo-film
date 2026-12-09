@@ -46,6 +46,8 @@ const developmentEnv = z.object({
   /** ARM resource ID of the render job, for the aca runner. */
   PROMO_RENDER_JOB_ID: z.string().optional(),
   PROMO_RENDER_WORKERS: z.coerce.number().int().min(1).max(16).optional(),
+  /** Render an MP4 of every new version on its own. On by default only with the aca runner. */
+  PROMO_AUTO_RENDER: z.enum(["0", "1"]).optional(),
   /** Private blob container holding fonts the render machine needs but the repo can't ship. */
   PROMO_FONTS_CONTAINER_URL: z.string().optional(),
 });
@@ -84,6 +86,7 @@ export function env(): AppEnv {
     PROMO_RENDER_RUNNER: process.env.PROMO_RENDER_RUNNER,
     PROMO_RENDER_JOB_ID: process.env.PROMO_RENDER_JOB_ID,
     PROMO_RENDER_WORKERS: process.env.PROMO_RENDER_WORKERS,
+    PROMO_AUTO_RENDER: process.env.PROMO_AUTO_RENDER,
     PROMO_FONTS_CONTAINER_URL: process.env.PROMO_FONTS_CONTAINER_URL,
   });
   if (cached && cacheKey === key) return cached;
@@ -149,4 +152,11 @@ export function renderRunner(environment: AppEnv = env()): "off" | "local" | "ac
   // A local render runs repository code next to the app, where it could read the app's secrets.
   if (runner === "local" && environment.NODE_ENV === "production") return "off";
   return runner;
+}
+
+/** A local render ties up this machine for close to an hour, so only render machines do it unasked. */
+export function autoRender(environment: AppEnv = env()): boolean {
+  const runner = renderRunner(environment);
+  if (runner === "off") return false;
+  return environment.PROMO_AUTO_RENDER ? environment.PROMO_AUTO_RENDER === "1" : runner === "aca";
 }

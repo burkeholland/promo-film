@@ -17,6 +17,7 @@ import {
   reportRenderProgress,
   RENDER_HEARTBEAT_MS,
   RENDER_MAX_MS,
+  renderLatest,
   startRender,
 } from "@/server/renders";
 import { putVideoChunk } from "@/server/videos";
@@ -156,6 +157,45 @@ describe("server renders", () => {
       state: "failed",
       error: "The render took too long and was stopped",
     });
+  });
+  it("renders each new version on its own, after the render already going", async () => {
+    await failStaleRenders(projectId, new Date(Date.now() + RENDER_MAX_MS + 1000));
+    process.env.PROMO_AUTO_RENDER = "1";
+    try {
+      const other = { ...owner, id: "render-owner-2", login: "render-owner-2" };
+      await (await getDb())
+        .insert(schema.users)
+        .values({ id: other.id, githubId: "gh-render-owner-2", login: other.login });
+      const created = await createProject(other, {
+        title: "Auto render",
+        kind: "live",
+        repoOwner: "github",
+        repoName: "promo-film",
+        repoBranch: "main",
+      });
+      const first = await latestRender(created.id);
+      expect(first).toMatchObject({ state: "queued", revisionId: created.activeRevisionId });
+      // A version is tried once; a failed render waits for someone to press Render MP4.
+      expect(await renderLatest(created.id)).toBeNull();
+
+      const db = await getDb();
+      const [next] = await db
+        .insert(schema.revisions)
+        .values({ id: "rev_auto_next", projectId: created.id, sha: "b".repeat(40), branch: "main" })
+        .returning();
+      await db.update(schema.projects).set({ activeRevisionId: next.id }).where(eq(schema.projects.id, created.id));
+      // One render at a time: the new version waits for the one going.
+      expect(await renderLatest(created.id)).toBeNull();
+      expect(await latestRender(created.id)).toMatchObject({ id: first!.id });
+
+      // A render machine that stops checking in also lets the next version start.
+      await failStaleRenders(created.id, new Date(Date.now() + RENDER_MAX_MS + 1000));
+      await vi.waitFor(async () =>
+        expect(await latestRender(created.id)).toMatchObject({ state: "queued", revisionId: next.id }),
+      );
+    } finally {
+      delete process.env.PROMO_AUTO_RENDER;
+    }
   });
 });
 

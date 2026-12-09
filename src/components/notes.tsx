@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -128,6 +130,16 @@ export const LOOP = 1.25;
 const label = (person: { name?: string | null; login?: string | null }) =>
   person.name || person.login || "Someone";
 export const short = (sha: string | null | undefined) => (sha ?? "").slice(0, 7);
+
+/** Maps a revision to its version number. Returns null when the project has only one version. */
+export const Versions = createContext<(revisionId?: string | null) => number | null>(() => null);
+
+function useNoteVersions(note: Note) {
+  const versionOf = useContext(Versions);
+  const left = versionOf(note.revision.id);
+  const fix = versionOf(note.fixRevisionId);
+  return { left, fixed: fix && (!left || fix > left) ? fix : null };
+}
 export const loopWindow = (time: number) => ({
   start: Math.max(0, time - LOOP),
   end: time + LOOP,
@@ -551,6 +563,7 @@ function NoteRow({
   onResolve: () => void;
 }) {
   const worker = note.assignee && note.status !== "open" ? note.assignee : null;
+  const versions = useNoteVersions(note);
   return (
     <>
       <article className="row" aria-label={`Note by ${label(note.author)} at ${timecode(note.cutTime)}`}>
@@ -559,6 +572,7 @@ function NoteRow({
           <span className="bubble-head">
             <strong>{firstName(note.author)}</strong>
             <span className="t">{timecode(note.cutTime)}</span>
+            {versions.left ? <span className="t">· v{versions.left}</span> : null}
             {note.round > 1 ? <span className="t">· Round {note.round}</span> : null}
           </span>
           <span className="bubble-body">{note.body}</span>
@@ -584,6 +598,7 @@ function NoteRow({
               <span className="bubble-head">
                 <strong>{worker.kind === "agent" ? "Copilot" : firstName(worker)}</strong>
                 <span className="t">{timecode(note.cutTime)}</span>
+                {versions.fixed ? <span className="t">· Fixed in v{versions.fixed}</span> : null}
               </span>
               {note.status === "ready" ? (
                 <button className="fix-chip" onClick={onCheck} title="Check the fix">
@@ -749,6 +764,7 @@ function InboxCard({
   onAssign: (target: Target) => void;
 }) {
   const agentWorking = note.status === "in_progress" && note.assignee?.kind === "agent";
+  const versions = useNoteVersions(note);
   return (
     <article className="ic">
       <button className="ic-thumb" onClick={onOpen} tabIndex={-1} aria-hidden="true">
@@ -764,6 +780,16 @@ function InboxCard({
           {timecode(note.cutTime)}
           <span aria-hidden="true">·</span>
           {sceneName(note.scene)}
+          {versions.left ? (
+            <>
+              <span aria-hidden="true">·</span>v{versions.left}
+            </>
+          ) : null}
+          {versions.fixed ? (
+            <>
+              <span aria-hidden="true">·</span>Fixed in v{versions.fixed}
+            </>
+          ) : null}
         </span>
         <span className="ic-who">
           <Avatar login={note.author.login} name={note.author.name} image={note.author.image} size="sm" />
@@ -982,6 +1008,7 @@ export function Thread({
 
   const lastFix = [...activity].reverse().find((event) => event.kind === "fix_ready");
   const worker = note.assignee?.kind === "agent" ? "Copilot" : (note.assignee?.name ?? "Someone");
+  const versions = useNoteVersions(note);
   const scroller = useRef<HTMLDivElement>(null);
   const jumped = useRef(false);
   // A note that's ready to check opens on its fix, since that's what the reader came for.
@@ -1010,6 +1037,7 @@ export function Thread({
         {sendingBack ? null : (
           <>
             {note.round > 1 ? <span className="chip">Round {note.round}</span> : null}
+            {versions.fixed ? <span className="chip">Fixed in v{versions.fixed}</span> : null}
             <StatusPill note={note} />
           </>
         )}
@@ -1070,6 +1098,12 @@ export function Thread({
               >
                 {timecode(note.cutTime)} <span aria-hidden="true">·</span> frame {note.frame}{" "}
                 <span aria-hidden="true">·</span> {sceneName(note.scene)}
+                {versions.left ? (
+                  <>
+                    {" "}
+                    <span aria-hidden="true">·</span> v{versions.left}
+                  </>
+                ) : null}
               </button>
               <span className="frame-pin" aria-hidden="true">
                 <Pin />

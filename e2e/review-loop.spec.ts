@@ -468,6 +468,11 @@ test("a note goes round the lifecycle: assign, take it, fix ready, check, send b
   const toast = page.locator(".fix-toast");
   await expect(toast).toContainText("2222222", { timeout: 20_000 });
   await expect(toast.getByRole("button", { name: "Load new version" })).toBeVisible();
+  // The note keeps the version it was left on, and says where the fix landed.
+  await expect(page.locator(".row.worker").filter({ hasText: "Copilot" })).toContainText("Fixed in v2", {
+    timeout: 20_000,
+  });
+  await expect(page.locator(".row").filter({ hasText: "The cursor jumps too early." })).toContainText("v1");
   // A mute saved by the main player doesn't silence the check.
   await film.locator("body").evaluate(() => localStorage.setItem("preview.muted", "true"));
   await page.getByRole("button", { name: "Check all 1" }).click();
@@ -612,11 +617,11 @@ test("the owner renders an MP4 on the server and gets its captions", async ({ br
 
   await page.getByRole("button", { name: /^MP4/ }).click();
   await page.getByRole("menuitem", { name: "Render MP4" }).click();
-  await expect(page.getByRole("status").filter({ hasText: /render machine|\d+%/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /Updating MP4/ })).toBeVisible();
   await expect(page.getByText("The MP4 is ready in the MP4 menu")).toBeVisible({ timeout: 90_000 });
 
-  await page.getByRole("button", { name: /^MP4 v1/ }).click();
-  await expect(page.getByRole("menuitem", { name: "Render MP4" })).toBeEnabled();
+  await page.getByRole("button", { name: /^MP4/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Render MP4" })).toHaveCount(0);
   await page.getByTestId("play-milestone").click();
   await expect(page.getByText("Review fixture.mp4").first()).toBeVisible();
   const [download] = await Promise.all([
@@ -632,7 +637,7 @@ test("the owner renders an MP4 on the server and gets its captions", async ({ br
   expect(mp4.suggestedFilename()).toMatch(/-v1\.mp4$/);
   expect(readFileSync(await mp4.path()).subarray(4, 8).toString()).toBe("ftyp");
 
-  await page.getByRole("button", { name: /^MP4 v1/ }).click();
+  await page.getByRole("button", { name: /^MP4/ }).click();
   await expect(page.getByRole("menuitem", { name: "Download v1" })).toHaveAttribute("href", /download=1/);
   await page.keyboard.press("Escape");
   await expectAccessible(page, "rendered cut");

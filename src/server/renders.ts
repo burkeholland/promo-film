@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { constantTimeEqual, tokenHash } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
-import { renderRunner } from "@/server/env";
+import { autoRender, renderRunner } from "@/server/env";
 import { appendEvent, recordEvent } from "@/server/events";
 import { HttpError, requireRevision, type Actor } from "@/server/http";
 import { id } from "@/server/ids";
@@ -86,6 +86,7 @@ export async function failStaleRenders(projectId?: string, now = new Date()): Pr
       ),
     )
     .returning();
+  for (const projectId of new Set(stale.map((render) => render.projectId))) void renderLatest(projectId);
   return stale.length;
 }
 
@@ -149,6 +150,44 @@ export async function startRender(
     payload: { renderId: render.id, revisionId: revision.id },
   });
   return publicRender(render);
+}
+
+/**
+ * Renders an MP4 of the project's active version when it has none yet, so the newest MP4 is
+ * never older than the preview. Skips a version that already had a render, even a failed one,
+ * so a broken version doesn't loop; Render MP4 retries it. Never throws.
+ */
+export async function renderLatest(projectId: string): Promise<PublicRender | null> {
+  if (!autoRender()) return null;
+  try {
+    const db = await getDb();
+    const [project] = await db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.id, projectId))
+      .limit(1);
+    const active = project?.activeRevisionId;
+    if (!project || !active || project.kind !== "live" || !project.repoOwner) return null;
+    const [cut] = await db
+      .select({ id: schema.videoCuts.id })
+      .from(schema.videoCuts)
+      .where(and(eq(schema.videoCuts.projectId, projectId), eq(schema.videoCuts.revisionId, active)))
+      .limit(1);
+    const [tried] = await db
+      .select({ id: schema.renders.id })
+      .from(schema.renders)
+      .where(and(eq(schema.renders.projectId, projectId), eq(schema.renders.revisionId, active)))
+      .limit(1);
+    if (cut || tried) return null;
+    // The owner asks for it, as if they had pressed Render MP4. One already running for an older
+    // version gets a 409 here; this runs again when that one ends.
+    return await startRender(project, { id: project.ownerId }, active);
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 409)) {
+      console.warn("[render] couldn't start the automatic render", projectId, (error as Error).message);
+    }
+    return null;
+  }
 }
 
 async function endRender(
@@ -295,6 +334,8 @@ export async function finishRender(render: Render, input: { captions?: string; l
       payload: { renderId: render.id, cutId: cut.id },
     });
   });
+  // A new version may have landed while this one rendered. The machine needn't wait for that.
+  void renderLatest(render.projectId);
   return { cut: { ...cut, hasCaptions: Boolean(captions) } };
 }
 
@@ -311,5 +352,6 @@ export async function failRender(render: Render, input: { error: string; log?: s
       actorId: render.requestedBy,
       payload: { renderId: render.id },
     });
+    void renderLatest(render.projectId);
   }
 }

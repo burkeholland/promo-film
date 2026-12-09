@@ -4,7 +4,7 @@ import { renderRunner } from "@/server/env";
 import { appendEvent } from "@/server/events";
 import { id } from "@/server/ids";
 import { HttpError, requireProjectAccess, type Actor } from "@/server/http";
-import { latestRender } from "@/server/renders";
+import { latestRender, renderLatest } from "@/server/renders";
 import {
   branchRevision,
   changedPaths,
@@ -430,6 +430,7 @@ export async function createProject(actor: Actor, input: ProjectInput) {
     actorId: actor.id,
     payload: { projectId, revisionId: revision.id },
   });
+  if (input.kind === "live") await renderLatest(projectId);
   return getProjectSnapshot(projectId);
 }
 
@@ -620,6 +621,7 @@ export async function refreshProjectRevision(
     actorId: actor.id,
     payload: { revisionId: stored.id, sha: stored.sha },
   });
+  await renderLatest(project.id);
   return { project: updated, revision: stored, changed: true };
 }
 

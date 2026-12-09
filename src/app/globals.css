@@ -1396,6 +1396,18 @@ details.disclosure[open] summary {
   padding: 8px 10px;
 }
 
+.cut-updating {
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 10px;
+}
+
+.cuts-menu .menu-label {
+  margin: 6px 10px 2px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
 .ws-people {
   display: flex;
   align-items: center;
@@ -1423,6 +1435,12 @@ details.disclosure[open] summary {
 
 .render-detail::before {
   content: "· ";
+}
+
+@media (max-width: 640px) {
+  .render-detail {
+    display: none;
+  }
 }
 
 .presence-stack {
