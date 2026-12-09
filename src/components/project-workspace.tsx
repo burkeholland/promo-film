@@ -56,6 +56,7 @@ import {
   openStills,
   short,
   Thread,
+  Versions,
   type Activity,
   type CaptionEdit,
   type Filter,
@@ -92,6 +93,7 @@ type Cut = {
   name: string;
   mime: string;
   size: number;
+  createdAt?: string;
   hasCaptions?: boolean;
 };
 type Render = {
@@ -101,6 +103,7 @@ type Render = {
   progress: number;
   error: string | null;
   cutId: string | null;
+  revisionId: string | null;
   startedAt?: string | null;
 };
 type Project = {
@@ -572,7 +575,8 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   }, [checking, focusComposer, seek, sendPreview, togglePlay]);
 
   const pin = () => ({
-    revisionId,
+    // A note left on an MP4 belongs to the version that MP4 was made from.
+    revisionId: playingCut?.revisionId ?? revisionId,
     cutTime: state.time,
     frame: state.frame,
     scene: state.scene || "camera",
@@ -875,6 +879,13 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const latestSha =
     project?.revisions.find((revision) => revision.id === project.activeRevisionId)
       ?.sha ?? "";
+  // Versions count up from the first commit Studio saw: the newest of n revisions is vn.
+  const revisionList = project?.revisions;
+  const versionOf = useMemo(() => {
+    const list = revisionList ?? [];
+    const numbers = new Map(list.map((revision, index) => [revision.id, list.length - index]));
+    return (id?: string | null) => (list.length > 1 && id ? (numbers.get(id) ?? null) : null);
+  }, [revisionList]);
 
   useEffect(() => {
     if (project?.title) document.title = `${project.title} · Promo Studio`;
@@ -927,8 +938,11 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
   const watching = watchingText(others);
   const canShare = myRole === "owner" || myRole === "editor";
   const shareLink = typeof window === "undefined" ? "" : `${window.location.origin}/projects/${project.id}`;
+  const shownVersion = shownCut ? versionOf(shownCut.revisionId) : null;
+  const shownOlder = !!shownCut && shownCut.revisionId !== project.activeRevisionId;
 
   return (
+    <Versions.Provider value={versionOf}>
     <main className="ws">
       <header className="ws-bar">
         <Brand />
@@ -949,6 +963,9 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
           <CutsMenu
             cuts={project.cuts}
             revisions={project.revisions}
+            activeRevisionId={project.activeRevisionId}
+            versionOf={versionOf}
+            render={project.render}
             playingId={shownCut ? shownCut.id : project.kind === "upload" ? playingCut?.id : undefined}
             onPlay={(cut) => {
               setChecking(null);
@@ -1132,7 +1149,10 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
                   ) : null}
                   {shownCut ? (
                     <div className="stage-top">
-                      <span className="stage-tag">{shownCut.name}</span>
+                      <span className="stage-tag">
+                        {shownOlder ? "Older version" : shownCut.name}
+                        {shownVersion ? ` · v${shownVersion}` : ""}
+                      </span>
                       <div className="stage-actions">
                         {watchOnly ? null : (
                           <a
@@ -1580,6 +1600,7 @@ function Workspace({ projectId, user }: { projectId: string; user: User }) {
         <DeleteProject project={project} onCancel={() => setDialog(null)} />
       </Dialog>
     </main>
+    </Versions.Provider>
   );
 }
 
@@ -1779,8 +1800,8 @@ function ShortcutsMenu() {
 function RenderBadge({ render }: { render: Render }) {
   const { stage, detail } = renderStatus(render);
   return (
-    <span className="upload-status render-status" role="status" title="Rendering the MP4">
-      <span className="render-stage">{stage}</span>
+    <span className="upload-status render-status" role="status" title={stage}>
+      <span className="render-stage">Updating MP4</span>
       {detail ? <span className="render-detail">{detail}</span> : null}
     </span>
   );
@@ -1789,6 +1810,9 @@ function RenderBadge({ render }: { render: Render }) {
 function CutsMenu({
   cuts,
   revisions,
+  activeRevisionId,
+  versionOf,
+  render,
   playingId,
   onPlay,
   onUpload,
@@ -1798,6 +1822,9 @@ function CutsMenu({
 }: {
   cuts: Cut[];
   revisions: Revision[];
+  activeRevisionId: string | null;
+  versionOf: (revisionId?: string | null) => number | null;
+  render?: Render | null;
   playingId?: string;
   onPlay: (cut: Cut) => void;
   onUpload?: () => void;
@@ -1806,6 +1833,55 @@ function CutsMenu({
   watchOnly?: boolean;
 }) {
   const { open, setOpen, wrap, button, menuId } = useMenu();
+  const latest = cuts.find((cut) => cut.revisionId === activeRevisionId);
+  const older = cuts.filter((cut) => cut !== latest);
+  const updating = rendering && render && render.revisionId === activeRevisionId ? renderStatus(render) : null;
+  const row = (cut: Cut, index: number) => {
+    const revision = revisions.find((item) => item.id === cut.revisionId);
+    const version = versionOf(cut.revisionId) ?? cuts.length - cuts.indexOf(cut);
+    const made = cut.createdAt ?? revision?.createdAt;
+    const date = made
+      ? new Date(made).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+      : "";
+    return (
+      <div key={cut.id} className={`cut-row${cut.id === playingId ? " on" : ""}`}>
+        <button
+          className="menu-item cut-item"
+          role="menuitem"
+          data-testid={index === 0 ? "play-milestone" : undefined}
+          onClick={() => {
+            setOpen(false);
+            onPlay(cut);
+          }}
+        >
+          <span className="cut-thumb" aria-hidden="true">
+            <PlayIcon />
+          </span>
+          <span className="cut-text">
+            <strong>{cut === latest ? "Latest" : `v${version}`}</strong>
+            <small>
+              {cut === latest ? `v${version} · ` : ""}
+              {date ? `${date} · ` : ""}
+              {megabytes(cut.size)}
+            </small>
+          </span>
+        </button>
+        {watchOnly ? null : (
+          <a
+            className="menu-item cut-download"
+            role="menuitem"
+            href={`/api/cuts/${cut.id}?download=1`}
+            download
+            aria-label={`Download v${version}`}
+            title="Download"
+            onClick={() => setOpen(false)}
+          >
+            <Download aria-hidden="true" />
+          </a>
+        )}
+      </div>
+    );
+  };
   return (
     <div className="menu-wrap" ref={wrap}>
       <button
@@ -1817,54 +1893,31 @@ function CutsMenu({
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((value) => !value)}
       >
-        {cuts.length ? `MP4 v${cuts.length}` : "MP4"}
+        MP4
         <ChevronDown aria-hidden="true" />
       </button>
       {open ? (
         <div className="menu cuts-menu" id={menuId} role="menu" aria-label="MP4 cuts">
-          {cuts.map((cut, index) => {
-            const revision = revisions.find((item) => item.id === cut.revisionId);
-            const version = cuts.length - index;
-            return (
-              <div key={cut.id} className={`cut-row${cut.id === playingId ? " on" : ""}`}>
-                <button
-                  className="menu-item cut-item"
-                  role="menuitem"
-                  data-testid={index === 0 ? "play-milestone" : undefined}
-                  onClick={() => {
-                    setOpen(false);
-                    onPlay(cut);
-                  }}
-                >
-                  <span className="cut-thumb" aria-hidden="true">
-                    <PlayIcon />
-                  </span>
-                  <span className="cut-text">
-                    <strong>{cut.name}</strong>
-                    <small>
-                      v{version} · {megabytes(cut.size)}
-                      {revision?.sha ? ` · ${revision.sha.slice(0, 7)}` : ""}
-                    </small>
-                  </span>
-                </button>
-                {watchOnly ? null : (
-                  <a
-                    className="menu-item cut-download"
-                    role="menuitem"
-                    href={`/api/cuts/${cut.id}?download=1`}
-                    download
-                    aria-label={`Download v${version}`}
-                    title="Download"
-                    onClick={() => setOpen(false)}
-                  >
-                    <Download aria-hidden="true" />
-                  </a>
-                )}
-              </div>
-            );
-          })}
-          {cuts.length ? null : <p className="menu-empty">No MP4s yet.</p>}
-          {onRender ? (
+          {latest ? row(latest, 0) : null}
+          {updating ? (
+            <div className="cut-row cut-updating" role="status">
+              <span className="cut-thumb" aria-hidden="true">
+                <FilmIcon />
+              </span>
+              <span className="cut-text">
+                <strong>Updating</strong>
+                <small>{[updating.stage, updating.detail].filter(Boolean).join(" · ")}</small>
+              </span>
+            </div>
+          ) : null}
+          {older.length ? (
+            <>
+              <p className="menu-label">Older versions</p>
+              {older.map((cut, index) => row(cut, latest ? index + 1 : index))}
+            </>
+          ) : null}
+          {cuts.length || updating ? null : <p className="menu-empty">No MP4s yet.</p>}
+          {onRender && !latest && !updating ? (
             <button
               className="menu-item"
               role="menuitem"
